@@ -1108,6 +1108,10 @@ const getScheduleCellViewList = (
   }).asList;
 };
 
+const clearScheduleTextSelection = () => {
+  window.getSelection()?.removeAllRanges();
+};
+
 /**
  * 处理人员拖拽开始
  */
@@ -1115,6 +1119,7 @@ const handlePersonDragStart = (
   event: DragEvent,
   person: PersonWithStatistics
 ) => {
+  clearScheduleTextSelection();
   if (schedulingBusy.value) {
     event.preventDefault();
     return;
@@ -1145,6 +1150,7 @@ const handlePersonDragStart = (
  * 处理拖拽结束
  */
 const resetDragState = () => {
+  const wasDragging = dragState.value.active;
   if (dragOverFrame) {
     window.cancelAnimationFrame(dragOverFrame);
     dragOverFrame = 0;
@@ -1159,6 +1165,9 @@ const resetDragState = () => {
     targetIndex: undefined,
     targetCellAction: undefined,
   };
+  if (wasDragging) {
+    clearScheduleTextSelection();
+  }
 };
 
 const handleDragEnd = () => {
@@ -1688,6 +1697,7 @@ const handleCellHandleDragStart = (
   sourceDate: string,
   sourceShiftId: string
 ) => {
+  clearScheduleTextSelection();
   if (schedulingBusy.value) {
     event.preventDefault();
     return;
@@ -1724,6 +1734,7 @@ const handleScheduleDragStart = (
   sourceShiftId: string
 ) => {
   try {
+    clearScheduleTextSelection();
     if (schedulingBusy.value) {
       event.preventDefault();
       return;
@@ -1953,6 +1964,9 @@ defineExpose({
         border: 1px solid var(--el-border-color);
         border-radius: 6px;
         cursor: move;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-user-drag: element;
         transition:
           background-color 0.18s,
           border-color 0.18s;
@@ -2017,6 +2031,9 @@ defineExpose({
       flex: 0 0 auto;
       border-color: transparent;
       cursor: grab;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: element;
       transition: transform 0.2s, opacity 0.2s;
 
       &.is-dragging {
@@ -2162,6 +2179,8 @@ defineExpose({
       transparent
     );
     cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
     overflow: hidden;
     contain: paint;
     transition:
@@ -2258,6 +2277,9 @@ defineExpose({
       border: 1px solid #e4e7ed;
       border-radius: 4px;
       cursor: grab;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-user-drag: element;
       opacity: 0;
       transition:
         opacity 0.16s,
@@ -2309,6 +2331,8 @@ defineExpose({
       font-weight: 700;
       text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+      user-select: none;
+      -webkit-user-select: none;
       transition:
         background-color 0.16s,
         border-color 0.16s,
