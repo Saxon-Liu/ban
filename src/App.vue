@@ -62,6 +62,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Calendar, Tools, Fold, Expand, SwitchButton } from '@element-plus/icons-vue'
 import { useAutoLogout } from '@/composables/useAutoLogout'
+import { settingsService } from '@/api'
 import { applyTheme, consumeReloadSuccessNotice, getStoredThemeMode, THEME_KEY } from '@/utils'
 
 const route = useRoute()
@@ -81,13 +82,25 @@ const asideCollapsed = ref(true)
 let media: MediaQueryList | null = null
 let mediaChangeHandler: (() => void) | null = null
 let isAsideResizing = false
+let stopAsideResizeListeners: (() => void) | null = null
+
+const applyFontSize = (value: unknown) => {
+  const size = value === 'small' || value === 'large' ? value : 'standard'
+  document.documentElement.dataset.fontSize = size
+}
 
 const setResizeSelectionState = (resizing: boolean) => {
   isAsideResizing = resizing
   document.body.classList.toggle('aside-resizing', resizing)
 }
 
-onMounted(() => {
+const formatErrorDetails = (error: unknown) => ({
+  time: new Date().toISOString(),
+  message: error instanceof Error ? error.message : String(error),
+  stack: error instanceof Error ? error.stack : undefined,
+})
+
+onMounted(async () => {
   const reloadNotice = consumeReloadSuccessNotice()
   if (reloadNotice) {
     ElMessage.success(reloadNotice)
@@ -95,13 +108,10 @@ onMounted(() => {
   try {
     themeMode.value = getStoredThemeMode()
     applyTheme(themeMode.value)
-  } catch (error: any) {
-    console.error('[theme-init-error]', {
-      time: new Date().toISOString(),
-      params: {},
-      message: error?.message,
-      stack: error?.stack,
-    })
+    const settings = await settingsService.getSettings()
+    applyFontSize(settings.fontSize)
+  } catch (error) {
+    console.error('[app-settings-init-error]', formatErrorDetails(error))
   }
   try {
     const w = Number(localStorage.getItem(ASIDE_WIDTH_KEY) || '130')
@@ -110,13 +120,8 @@ onMounted(() => {
     // 如果没有存储值，或者存储值不为 'false'，则默认为收起 (true)
     // 即：只有明确存为 'false' 时才展开
     asideCollapsed.value = c !== 'false'
-  } catch (error: any) {
-    console.error('[aside-init-error]', {
-      time: new Date().toISOString(),
-      params: {},
-      message: error?.message,
-      stack: error?.stack,
-    })
+  } catch (error) {
+    console.error('[aside-init-error]', formatErrorDetails(error))
   }
   media = window.matchMedia('(prefers-color-scheme: dark)')
   mediaChangeHandler = () => themeMode.value === 'system' && applyTheme(themeMode.value)
@@ -127,6 +132,7 @@ onBeforeUnmount(() => {
   if (media && mediaChangeHandler) {
     media.removeEventListener('change', mediaChangeHandler)
   }
+  stopAsideResizeListeners?.()
   if (isAsideResizing) {
     setResizeSelectionState(false)
   }
@@ -138,65 +144,46 @@ watch(themeMode, (val) => {
 })
 
 const toggleAside = () => {
+  asideCollapsed.value = !asideCollapsed.value
   try {
-    asideCollapsed.value = !asideCollapsed.value
     localStorage.setItem(ASIDE_COLLAPSE_KEY, String(asideCollapsed.value))
-  } catch (error: any) {
-    console.error('[aside-toggle-error]', {
-      time: new Date().toISOString(),
-      params: { collapsed: asideCollapsed.value },
-      message: error?.message,
-      stack: error?.stack,
-    })
+  } catch (error) {
+    console.error('[aside-toggle-error]', formatErrorDetails(error))
   }
 }
 
 const startAsideResize = (e: MouseEvent) => {
-  try {
-    if (asideCollapsed.value) return
-    e.preventDefault()
-    setResizeSelectionState(true)
-    const startX = e.clientX
-    const startWidth = asideWidth.value
-    const onMove = (ev: MouseEvent) => {
-      try {
-        const delta = ev.clientX - startX
-        const next = Math.min(320, Math.max(130, startWidth + delta))
-        asideWidth.value = next
-      } catch (error: any) {
-        console.error('[aside-resize-move-error]', {
-          time: new Date().toISOString(),
-          params: {},
-          message: error?.message,
-          stack: error?.stack,
-        })
-      }
-    }
-    const onUp = () => {
-      try {
-        window.removeEventListener('mousemove', onMove)
-        window.removeEventListener('mouseup', onUp)
-        setResizeSelectionState(false)
-        localStorage.setItem(ASIDE_WIDTH_KEY, String(asideWidth.value))
-      } catch (error: any) {
-        console.error('[aside-resize-up-error]', {
-          time: new Date().toISOString(),
-          params: {},
-          message: error?.message,
-          stack: error?.stack,
-        })
-      }
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-  } catch (error: any) {
-    console.error('[aside-resize-start-error]', {
-      time: new Date().toISOString(),
-      params: {},
-      message: error?.message,
-      stack: error?.stack,
-    })
+  if (asideCollapsed.value) return
+  e.preventDefault()
+  stopAsideResizeListeners?.()
+  setResizeSelectionState(true)
+  const startX = e.clientX
+  const startWidth = asideWidth.value
+
+  const onMove = (ev: MouseEvent) => {
+    const delta = ev.clientX - startX
+    asideWidth.value = Math.min(320, Math.max(130, startWidth + delta))
   }
+
+  const cleanup = () => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+    stopAsideResizeListeners = null
+    setResizeSelectionState(false)
+  }
+
+  const onUp = () => {
+    cleanup()
+    try {
+      localStorage.setItem(ASIDE_WIDTH_KEY, String(asideWidth.value))
+    } catch (error) {
+      console.error('[aside-resize-save-error]', formatErrorDetails(error))
+    }
+  }
+
+  stopAsideResizeListeners = cleanup
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
 }
 </script>
 
@@ -218,6 +205,23 @@ body {
 body.aside-resizing {
   user-select: none;
   cursor: col-resize;
+}
+
+html[data-font-size="small"] {
+  --app-font-size: 13px;
+}
+
+html[data-font-size="standard"] {
+  --app-font-size: 14px;
+}
+
+html[data-font-size="large"] {
+  --app-font-size: 16px;
+}
+
+body,
+#app {
+  font-size: var(--app-font-size, 14px);
 }
 
 .el-container {

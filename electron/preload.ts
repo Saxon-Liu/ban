@@ -47,14 +47,14 @@ function serializeForLog(value: unknown, depth = 0, seen = new WeakSet<object>()
       return slice
     }
 
-    const keys = Object.keys(value).slice(0, MAX_OBJECT_KEYS)
+    const allKeys = Object.keys(value)
+    const keys = allKeys.slice(0, MAX_OBJECT_KEYS)
     const plainObject: Record<string, unknown> = {}
     for (const key of keys) {
       plainObject[key] = serializeForLog((value as Record<string, unknown>)[key], depth + 1, seen)
     }
-    const totalKeys = Object.keys(value).length
-    if (totalKeys > MAX_OBJECT_KEYS) {
-      plainObject.__truncatedKeys = totalKeys - MAX_OBJECT_KEYS
+    if (allKeys.length > MAX_OBJECT_KEYS) {
+      plainObject.__truncatedKeys = allKeys.length - MAX_OBJECT_KEYS
     }
     return plainObject
   }
@@ -159,8 +159,83 @@ const logger = {
   },
 }
 
-const WHITELISTED_CHANNELS = ['getAppContext', 'getVersion', 'exportLog', 'saveTextFile', 'saveBinaryFile'] as const
+const WHITELISTED_CHANNELS = ['getAppContext', 'getVersion', 'appInvoke', 'openExternal', 'exportLog', 'saveTextFile', 'saveBinaryFile'] as const
 type WhitelistedChannel = (typeof WHITELISTED_CHANNELS)[number]
+
+const WHITELISTED_APP_ACTIONS = [
+  'auth.getState',
+  'auth.login',
+  'auth.logout',
+  'auth.createPassword',
+  'auth.resetPassword',
+  'auth.changePassword',
+  'auth.verifyResetCode',
+  'auth.verifyPassword',
+  'auth.setPassword',
+  'auth.clearPassword',
+  'auth.invalidateSessions',
+  'auth.isSessionValid',
+  'auth.refreshSession',
+  'people.getAll',
+  'people.getAllIncludingArchived',
+  'people.getAllWithStatistics',
+  'people.getNextColor',
+  'people.hasScheduleRecords',
+  'people.isNameExists',
+  'people.create',
+  'people.update',
+  'people.delete',
+  'people.batchUpdate',
+  'shifts.getAll',
+  'shifts.getAllIncludingArchived',
+  'shifts.hasScheduleRecords',
+  'shifts.isNameExists',
+  'shifts.create',
+  'shifts.update',
+  'shifts.delete',
+  'shifts.batchUpdate',
+  'extraRestConfigs.getAll',
+  'extraRestConfigs.getByYear',
+  'extraRestConfigs.getByYearAndMonth',
+  'extraRestConfigs.create',
+  'extraRestConfigs.update',
+  'extraRestConfigs.batchUpsert',
+  'schedules.getAll',
+  'schedules.getByMonth',
+  'schedules.getByDate',
+  'schedules.getByPersonAndMonth',
+  'schedules.getByPersonAndDate',
+  'schedules.getAllByPersonAndDate',
+  'schedules.create',
+  'schedules.update',
+  'schedules.delete',
+  'schedules.batchUpdate',
+  'schedule.assignShift',
+  'schedule.appendToCell',
+  'schedule.insertIntoCell',
+  'schedule.reorderCell',
+  'schedule.moveToCell',
+  'schedule.transferCell',
+  'schedule.removeByIdentity',
+  'schedule.clearMonth',
+  'schedule.clearPersonMonth',
+  'holidays.ensureBuiltin',
+  'holidays.restoreBuiltin',
+  'holidays.getEffectiveMonthDateMap',
+  'holidays.importJson',
+  'holidays.syncYearFromRemote',
+  'holidays.getManagementSummary',
+  'holidays.getYearStats',
+  'holidays.clearRemote',
+  'holidays.clearManualImport',
+  'config.export',
+  'config.import',
+  'config.reinitialize',
+  'settings.get',
+  'settings.update',
+  'system.checkForUpdates',
+] as const
+type WhitelistedAppAction = (typeof WHITELISTED_APP_ACTIONS)[number]
 
 function validateChannel(channel: string): asserts channel is WhitelistedChannel {
   if (!WHITELISTED_CHANNELS.includes(channel as WhitelistedChannel)) {
@@ -195,9 +270,22 @@ async function safeInvoke(channel: string, ...args: unknown[]) {
   return ipcRenderer.invoke(channel, ...args)
 }
 
+function validateAppAction(action: string): asserts action is WhitelistedAppAction {
+  if (!WHITELISTED_APP_ACTIONS.includes(action as WhitelistedAppAction)) {
+    throw new Error(`未授权的应用动作: ${action}`)
+  }
+}
+
+async function safeAppInvoke(action: string, ...args: unknown[]) {
+  validateAppAction(action)
+  return safeInvoke('appInvoke', action, ...args)
+}
+
 const electronAPI = {
   getAppContext: withErrorHandling('getAppContext', () => safeInvoke('getAppContext')),
   getVersion: withErrorHandling('getVersion', () => safeInvoke('getVersion')),
+  invokeAppAction: (action: string, ...args: unknown[]) => safeAppInvoke(action, ...args),
+  openExternal: withErrorHandling('openExternal', (url: string) => safeInvoke('openExternal', url)),
   exportLog: withErrorHandling('exportLog', () => safeInvoke('exportLog')),
   logRenderer: (
     payload: {
@@ -245,16 +333,11 @@ const electronAPI = {
   isElectron: true as const,
 }
 
-if (process.contextIsolated) {
-  try {
-    contextBridge.exposeInMainWorld('electronAPI', electronAPI)
-    logger.info('Electron API 已暴露到渲染进程')
-  } catch (error) {
-    logger.error('暴露Electron API失败', error)
-  }
-} else {
-  // @ts-expect-error fallback for disabled context isolation
-  window.electronAPI = electronAPI
+try {
+  contextBridge.exposeInMainWorld('electronAPI', electronAPI)
+  logger.info('Electron API 已暴露到渲染进程')
+} catch (error) {
+  logger.error('暴露Electron API失败', error)
 }
 
 window.addEventListener('error', (event) => {

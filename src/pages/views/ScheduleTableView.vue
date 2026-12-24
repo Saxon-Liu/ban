@@ -69,15 +69,21 @@
 
       <!-- 右侧排班表格 -->
       <div class="schedule-table-container">
+        <div v-if="currentMonth" class="schedule-audit-bar">
+          <span class="schedule-audit-title">当月排班检查</span>
+          <el-tag type="warning" effect="light">未排 {{ missingScheduleFindings.length }} 人日</el-tag>
+          <el-tag type="danger" effect="light">同日多班 {{ multipleShiftFindings.length }} 人日</el-tag>
+          <el-button text type="primary" @click="showScheduleAudit = true">查看明细</el-button>
+        </div>
         <el-table
           :data="monthDates"
           style="width: 100%"
           border
           size="small"
-          height="calc(100vh - 190px)"
+          height="calc(100vh - 230px)"
           :row-class-name="getScheduleRowClassName"
         >
-          <el-table-column prop="date" label="日期" width="100" fixed>
+          <el-table-column prop="date" label="日期 / 检查" width="132" fixed>
             <template #default="{ row }">
               <div class="date-cell">
                 <div :class="['date', getDateCellClass(row.date, row.weekdayName)]">
@@ -85,6 +91,10 @@
                 </div>
                 <div :class="['weekday', getDateCellClass(row.date, row.weekdayName)]">
                   {{ row.weekdayName }}
+                </div>
+                <div v-if="getScheduleRuleCounts(row.date).missing || getScheduleRuleCounts(row.date).multiple" class="date-rule-counts">
+                  <span v-if="getScheduleRuleCounts(row.date).missing" class="date-rule-count is-missing">漏 {{ getScheduleRuleCounts(row.date).missing }}</span>
+                  <span v-if="getScheduleRuleCounts(row.date).multiple" class="date-rule-count is-multiple">多 {{ getScheduleRuleCounts(row.date).multiple }}</span>
                 </div>
                 <el-tooltip
                   v-if="getHolidayEntry(row.date)"
@@ -360,6 +370,33 @@
         </div>
       </div>
     </el-dialog>
+
+    <el-dialog v-model="showScheduleAudit" title="当月排班检查" width="760px">
+      <p class="schedule-audit-description">
+        “未排”表示在册人员当天没有任何班次记录；“同日多班”表示当天安排了两个或以上不同班次。这些是提醒，排班人可按实际情况确认。
+      </p>
+      <el-table :data="scheduleRuleGroups" max-height="560" size="small" empty-text="本月没有发现漏排或同日多班">
+        <el-table-column prop="date" label="日期" width="112" />
+        <el-table-column label="未排人员" min-width="230">
+          <template #default="{ row }">
+            <div v-if="row.missing.length" class="schedule-audit-people">
+              <el-tag v-for="finding in row.missing" :key="finding.personId" size="small" type="warning">{{ finding.personName }}</el-tag>
+            </div>
+            <span v-else class="schedule-audit-empty">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="同日多班" min-width="260">
+          <template #default="{ row }">
+            <div v-if="row.multiple.length" class="schedule-audit-people">
+              <el-tooltip v-for="finding in row.multiple" :key="finding.personId" :content="finding.shiftNames.join('、')" placement="top">
+                <el-tag size="small" type="danger">{{ finding.personName }}：{{ finding.shiftNames.join('、') }}</el-tag>
+              </el-tooltip>
+            </div>
+            <span v-else class="schedule-audit-empty">—</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
@@ -385,12 +422,13 @@ import { repositories } from "@/repositories";
 import { useScheduleViewData } from "@/composables/useScheduleViewData";
 import {
   buildPersonStatistics,
+  evaluateScheduleRules,
   holidayService,
   getRestShiftId,
   getScheduleCellKey,
   scheduleService,
 } from "@/services";
-import type { EffectiveHolidayEntry } from "@/services";
+import type { EffectiveHolidayEntry, ScheduleRuleFinding } from "@/services";
 import {
   getAdaptiveTextColor,
   getMonthDates,
@@ -431,6 +469,7 @@ const {
   visibleShifts,
 } = useScheduleViewData();
 const showScheduleDetail = ref(false);
+const showScheduleAudit = ref(false);
 const selectedDate = ref("");
 const selectedShiftId = ref("");
 const extraRestDaysForCurrentMonth = ref(0);
@@ -737,6 +776,29 @@ const monthDates = computed(() => {
 });
 
 const restShiftId = computed(() => getRestShiftId(shifts.value));
+const scheduleRuleFindings = computed(() => evaluateScheduleRules({
+  month: currentMonth.value || "",
+  people: activePeople.value,
+  shifts: shifts.value,
+  schedules: schedules.value,
+}));
+const missingScheduleFindings = computed(() => scheduleRuleFindings.value.filter((finding) => finding.ruleId === "missing-schedule"));
+const multipleShiftFindings = computed(() => scheduleRuleFindings.value.filter((finding) => finding.ruleId === "multiple-shifts-per-day"));
+const scheduleRuleFindingsByDate = computed(() => {
+  const map = new Map<string, { missing: ScheduleRuleFinding[]; multiple: ScheduleRuleFinding[] }>();
+  for (const finding of scheduleRuleFindings.value) {
+    const group = map.get(finding.date) || { missing: [], multiple: [] };
+    if (finding.ruleId === "missing-schedule") group.missing.push(finding);
+    else group.multiple.push(finding);
+    map.set(finding.date, group);
+  }
+  return map;
+});
+const scheduleRuleGroups = computed(() => [...scheduleRuleFindingsByDate.value.entries()].map(([date, findings]) => ({ date, ...findings })));
+const getScheduleRuleCounts = (date: string) => {
+  const findings = scheduleRuleFindingsByDate.value.get(date);
+  return { missing: findings?.missing.length || 0, multiple: findings?.multiple.length || 0 };
+};
 const hasRemovingSchedule = computed(() => removingScheduleKeys.value.size > 0);
 
 const buildScheduleCellMap = (sourceSchedules: Schedule[]) => {
@@ -1446,20 +1508,17 @@ const handleCellDrop = async (
         return;
       }
 
-      const movingSameDay = dragData.sourceDate === date;
-      if (!movingSameDay) {
-        const existingScheduleForTargetDay = schedules.value.find(
-          (s) => s.personId === dragData.personId && s.date === date
-        );
-        if (existingScheduleForTargetDay) {
-          ElMessage.warning("该员工当天已有排班，请先删除原有排班");
-          handleDragEnd();
-          return;
-        }
+      const existingTargetSlot = schedules.value.find(
+        (schedule) => schedule.personId === dragData.personId && schedule.date === date && schedule.shiftId === shiftId
+      );
+      if (existingTargetSlot) {
+        ElMessage.warning("该员工当天已安排此班次");
+        handleDragEnd();
+        return;
       }
 
       const shift = shifts.value.find((s) => s.id === shiftId);
-      if (shift?.isRest) {
+      if (shift?.isRest && dragData.sourceShiftId !== shiftId) {
         const person = people.value.find((p) => p.id === dragData.personId);
         const monthValue = currentMonth.value;
         if (!monthValue) {
@@ -1499,7 +1558,19 @@ const handleCellDrop = async (
       });
       replaceSchedules(result.updatedSchedules);
       mergeSchedules(result.movedSchedule);
-      ElMessage.success("已移动排班");
+      const distinctTargetShifts = new Set(
+        schedules.value
+          .filter(
+            (schedule) =>
+              schedule.personId === dragData.personId && schedule.date === date
+          )
+          .map((schedule) => schedule.shiftId)
+      );
+      if (distinctTargetShifts.size > 1) {
+        ElMessage.warning("已移动排班；该人员当天现有多个班次，请在排班检查中确认");
+      } else {
+        ElMessage.success("已移动排班");
+      }
       handleDragEnd();
       return;
     }
@@ -1551,34 +1622,56 @@ const handleCellDrop = async (
         if (result.conflictCount > 0) {
           ElMessage.warning(
             transferMode === "copy"
-              ? "目标日期已有这些人员的排班，未复制"
-              : "目标日期已有这些人员的排班，未移动"
+              ? "目标班次已有这些人员的排班，未复制"
+              : "目标班次已有这些人员的排班，未移动"
           );
         }
         handleDragEnd();
         return;
       }
 
+      removeSchedulesByIds(result.deletedIds);
+      replaceSchedules(result.updatedSchedules);
+      mergeSchedules(...result.createdSchedules);
+
+      const multiShiftPeopleCount = new Set(
+        result.createdSchedules
+          .map((item) => item.personId)
+          .filter((personId) => {
+            const distinctShifts = new Set(
+              schedules.value
+                .filter(
+                  (schedule) =>
+                    schedule.personId === personId && schedule.date === date
+                )
+                .map((schedule) => schedule.shiftId)
+            );
+            return distinctShifts.size > 1;
+          })
+      ).size;
+
       const actionName = transferMode === "copy" ? "复制" : "移动";
       let msg = `${actionName}成功 ${result.createdCount} 人`;
       if (result.conflictCount > 0) {
         msg += `，跳过 ${result.conflictCount} 人`;
       }
-      ElMessage.success(msg);
+      if (multiShiftPeopleCount > 0) {
+        msg += `；其中 ${multiShiftPeopleCount} 人当天现有多个班次，请在排班检查中确认`;
+        ElMessage.warning(msg);
+      } else {
+        ElMessage.success(msg);
+      }
 
-      removeSchedulesByIds(result.deletedIds);
-      replaceSchedules(result.updatedSchedules);
-      mergeSchedules(...result.createdSchedules);
       handleDragEnd();
       return;
     }
 
     if (dragData.type === "person") {
       const existingSchedule = schedules.value.find(
-        (s) => s.personId === dragData.personId && s.date === date
+        (schedule) => schedule.personId === dragData.personId && schedule.date === date && schedule.shiftId === shiftId
       );
       if (existingSchedule) {
-        ElMessage.warning("该员工当天已有排班，请先删除原有排班");
+        ElMessage.warning("该员工当天已安排此班次");
         handleDragEnd();
         return;
       }
@@ -1614,6 +1707,9 @@ const handleCellDrop = async (
       }
     }
 
+    const existingScheduleCount = schedules.value.filter(
+      (schedule) => schedule.personId === dragData.personId && schedule.date === date
+    ).length;
     if (targetIndex >= 0) {
       const result = await scheduleService.insertScheduleIntoCell({
         personId: dragData.personId,
@@ -1634,7 +1730,11 @@ const handleCellDrop = async (
       mergeSchedules(created);
     }
 
-    ElMessage.success("排班成功");
+    if (existingScheduleCount > 0) {
+      ElMessage.warning("已添加班次；该日现在排了多个班次，请在排班检查中确认");
+    } else {
+      ElMessage.success("排班成功");
+    }
   } catch (error) {
     console.error("排班失败:", {
       error,
@@ -2027,6 +2127,37 @@ defineExpose({
     box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.1);
     overflow: hidden;
 
+    .schedule-audit-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 32px;
+      margin-bottom: 8px;
+      color: var(--el-text-color-secondary);
+      font-size: 12px;
+    }
+
+    .schedule-audit-title {
+      color: var(--el-text-color-primary);
+      font-weight: 600;
+    }
+
+    .schedule-audit-description {
+      margin: 0 0 12px;
+      color: var(--el-text-color-secondary);
+      line-height: 1.6;
+    }
+
+    .schedule-audit-people {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .schedule-audit-empty {
+      color: var(--el-text-color-placeholder);
+    }
+
     :deep(.schedule-tag) {
       flex: 0 0 auto;
       border-color: transparent;
@@ -2059,6 +2190,30 @@ defineExpose({
     min-height: 28px;
     gap: 8px;
     flex-wrap: wrap;
+
+    .date-rule-counts {
+      display: flex;
+      flex: 0 0 100%;
+      justify-content: center;
+      gap: 3px;
+    }
+
+    .date-rule-count {
+      padding: 1px 3px;
+      border-radius: 3px;
+      font-size: 10px;
+      line-height: 14px;
+
+      &.is-missing {
+        color: var(--el-color-warning-dark-2);
+        background: var(--el-color-warning-light-9);
+      }
+
+      &.is-multiple {
+        color: var(--el-color-danger-dark-2);
+        background: var(--el-color-danger-light-9);
+      }
+    }
 
     .weekday {
       margin-left: 0;

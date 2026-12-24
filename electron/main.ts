@@ -7,14 +7,12 @@ import electron from 'electron'
 import type { WebContents } from 'electron'
 import { HOLIDAY_REMOTE_CONNECT_SOURCES } from '../shared/holidayRemote'
 import { appLogger, errorLogger } from './logger'
+import { SQLiteAppService } from './sqliteApp'
 
-const { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, session } = electron
+const { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, session, shell } = electron
 
 const APP_NAME = '班'
 const APP_ID = 'com.paiban.electron'
-const AUTH_STORAGE_KEY = 'auth-token'
-const AUTH_EXPIRY_KEY = 'auth-expiry'
-const AUTH_SESSION_VERSION_KEY = 'auth-session-version'
 const MAX_RENDERER_LOG_FIELD_LENGTH = 4000
 const MAX_CRASH_DUMP_FILES = 20
 
@@ -91,8 +89,8 @@ initializeCrashReporter()
 
 class AppManager {
   private mainWindow: InstanceType<typeof BrowserWindow> | null = null
+  private appService: SQLiteAppService | null = null
   private securityInitialized = false
-  private isClearingAuthSessionOnClose = false
   private readonly appContext = {
     userName: '本地用户',
     roles: ['user'],
@@ -386,18 +384,8 @@ class AppManager {
 
     this.setupWebContentsDiagnostics(this.mainWindow)
 
-    this.mainWindow.on('close', (event) => {
-      if (this.isClearingAuthSessionOnClose) {
-        return
-      }
-
-      event.preventDefault()
-      void this.clearAuthSessionAndCloseWindow()
-    })
-
     this.mainWindow.on('closed', () => {
       this.mainWindow = null
-      this.isClearingAuthSessionOnClose = false
     })
 
     const rendererEntry = this.getRendererEntry()
@@ -411,35 +399,11 @@ class AppManager {
     }
   }
 
-  private async clearAuthSessionAndCloseWindow() {
-    if (!this.mainWindow || this.mainWindow.isDestroyed() || this.isClearingAuthSessionOnClose) {
-      return
+  private getActiveMainWindow() {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      throw new Error('主窗口不可用')
     }
-
-    this.isClearingAuthSessionOnClose = true
-
-    try {
-      await this.mainWindow.webContents.executeJavaScript(
-        `
-          try {
-            localStorage.removeItem(${JSON.stringify(AUTH_STORAGE_KEY)});
-            localStorage.removeItem(${JSON.stringify(AUTH_EXPIRY_KEY)});
-            localStorage.removeItem(${JSON.stringify(AUTH_SESSION_VERSION_KEY)});
-          } catch {}
-        `,
-        true
-      )
-    } catch (error) {
-      errorLogger.error('关闭应用时清理登录态失败', {
-        message: (error as Error)?.message,
-        stack: (error as Error)?.stack,
-      })
-    } finally {
-      const targetWindow = this.mainWindow
-      if (targetWindow && !targetWindow.isDestroyed()) {
-        targetWindow.destroy()
-      }
-    }
+    return this.mainWindow
   }
 
   private async collectCrashDumpFiles() {
@@ -511,8 +475,25 @@ class AppManager {
   }
 
   private setupIPC() {
+    const getAppService = () => {
+      if (!this.appService) {
+        throw new Error('应用数据服务尚未初始化')
+      }
+      return this.appService
+    }
+
     ipcMain.handle('getAppContext', async () => this.appContext)
     ipcMain.handle('getVersion', async () => app.getVersion())
+    ipcMain.handle('openExternal', async (_event, url: string) => {
+      if (!/^https?:\/\//i.test(url)) {
+        throw new Error('仅允许打开 http/https 链接')
+      }
+      await shell.openExternal(url)
+      return { success: true }
+    })
+    ipcMain.handle('appInvoke', async (_event, action: string, ...args: unknown[]) => {
+      return getAppService().invoke(action, args)
+    })
     ipcMain.handle('logRenderer', async (_event, payload) => {
       const normalizedPayload = this.normalizeRendererLogPayload(payload)
       const { level } = normalizedPayload
@@ -526,7 +507,7 @@ class AppManager {
       return { success: true }
     })
     ipcMain.handle('exportLog', async () => {
-      const result = await dialog.showSaveDialog(this.mainWindow!, {
+      const result = await dialog.showSaveDialog(this.getActiveMainWindow(), {
         title: '导出日志',
         defaultPath: `排班系统日志_${new Date().toISOString().slice(0, 10)}.log`,
         filters: [
@@ -607,7 +588,7 @@ class AppManager {
           { name: '所有文件', extensions: ['*'] },
         ]
       ) => {
-        const result = await dialog.showSaveDialog(this.mainWindow!, {
+        const result = await dialog.showSaveDialog(this.getActiveMainWindow(), {
           title: '保存文件',
           defaultPath: defaultFileName,
           filters,
@@ -636,7 +617,7 @@ class AppManager {
           { name: '所有文件', extensions: ['*'] },
         ]
       ) => {
-        const result = await dialog.showSaveDialog(this.mainWindow!, {
+        const result = await dialog.showSaveDialog(this.getActiveMainWindow(), {
           title: '保存文件',
           defaultPath: defaultFileName,
           filters,
@@ -732,6 +713,7 @@ class AppManager {
     appLogger.info('应用准备就绪', { ms: Math.round(performance.now() - start) })
     appLogger.info('崩溃采集初始化状态', getCrashReporterDiagnostics())
 
+    this.appService = await SQLiteAppService.create(app.getPath('userData'))
     this.setupIPC()
     this.setupSecurity()
     this.setupEventHandlers()

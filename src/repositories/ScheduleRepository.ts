@@ -30,12 +30,18 @@ export interface ScheduleRepository extends BaseRepository<Schedule> {
   getByPersonAndMonth(personId: string, month: string): Promise<Schedule[]>
 
   /**
-   * 根据人员和日期获取排班记录
-   * 业务上同一人员同一天只允许一条排班，因此返回单条记录
+   * 根据人员和日期获取排班记录（若同一天存在多个班次，返回首条记录）
    * @param personId - 人员ID
    * @param date - 日期（YYYY-MM-DD格式）
    */
   getByPersonAndDate(personId: string, date: string): Promise<Schedule | null>
+
+  /**
+   * 根据人员和日期获取全部排班记录
+   * @param personId - 人员ID
+   * @param date - 日期（YYYY-MM-DD格式）
+   */
+  getAllByPersonAndDate(personId: string, date: string): Promise<Schedule[]>
 
   /**
    * 根据班次获取排班记录

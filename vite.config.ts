@@ -4,6 +4,11 @@ import { resolve } from "path";
 import { spawnSync } from "child_process";
 import electron from "vite-plugin-electron/simple";
 import { HOLIDAY_REMOTE_CONNECT_SOURCES } from "./shared/holidayRemote";
+import {
+  hashAuthSecret,
+  loadAuthConfig,
+  validateAuthConfig,
+} from "./scripts/auth-config-loader";
 
 type ElectronStartup = ((argv?: string[], options?: Record<string, unknown>) => Promise<void>) & {
   exit?: () => Promise<void>;
@@ -85,8 +90,33 @@ function buildRendererCsp(mode: string, options: { includeFrameAncestors?: boole
 }
 
 // https://vitejs.dev/config/
-export default defineConfig(async ({ mode }) => {
+export default defineConfig(async ({ command, mode }) => {
   const isElectronMode = mode === "electron";
+  let defaultPasswordHash = "";
+  let resetCodeHash = "";
+
+  if (isElectronMode) {
+    const authConfig = loadAuthConfig(__dirname);
+    const authValidation = validateAuthConfig(authConfig);
+
+    if (command === "build" && !authValidation.valid) {
+      throw new Error(
+        `[auth-config] 打包前安全配置未就绪：\n${authValidation.errors
+          .map((err) => `  - ${err}`)
+          .join("\n")}\n请先运行 \`npm run check:auth-config\` 引导生成 .env.local，或在环境变量中配置 APP_DEFAULT_PASSWORD 和 APP_RESET_CODE。`
+      );
+    }
+
+    defaultPasswordHash = hashAuthSecret(authConfig.defaultPassword);
+    resetCodeHash = hashAuthSecret(authConfig.resetCode);
+
+    if (command !== "build" && !authValidation.valid) {
+      console.warn(
+        "[auth-config] 未检测到完整的 .env.local 配置，开发模式将不内置默认密码（首次启动可在登录页创建密码）。"
+      );
+    }
+  }
+
   const electronPlugins = isElectronMode
     ? await electron({
       main: {
@@ -113,12 +143,19 @@ export default defineConfig(async ({ mode }) => {
           }
         },
         vite: {
+          define: {
+            __APP_DEFAULT_PASSWORD_HASH__: JSON.stringify(defaultPasswordHash),
+            __APP_RESET_CODE_HASH__: JSON.stringify(resetCodeHash),
+          },
           build: {
             outDir: "dist-electron",
-              emptyOutDir: true,
+            emptyOutDir: true,
+            rollupOptions: {
+              external: ["sql.js"],
             },
           },
         },
+      },
         preload: {
           input: "electron/preload.ts",
           vite: {

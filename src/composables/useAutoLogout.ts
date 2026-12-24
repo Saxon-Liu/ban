@@ -18,6 +18,7 @@ const ACTIVITY_EVENTS: Array<keyof DocumentEventMap> = [
   'scroll',
   'touchstart',
 ]
+const ACTIVITY_REFRESH_THROTTLE_MS = 5000
 
 function getAutoLogoutConfig() {
   const enabledRaw = localStorage.getItem(AUTO_LOGOUT_ENABLED_KEY)
@@ -44,12 +45,14 @@ export function useAutoLogout() {
   let forceLogoutTimer: ReturnType<typeof setTimeout> | null = null
   let warningVisible = false
   let closingForActivity = false
+  let lastActivityRefreshAt = 0
+  let activityRefreshInFlight = false
   // 用递增 token 区分已失效的弹窗回调，避免退出登录后旧弹窗继续触发状态变更。
   let warningToken = 0
 
   const isPublicRoute = () => route.path === '/login' || route.matched.some(record => record.meta.public)
 
-  const isAutoLogoutActive = () => !isPublicRoute() && isAuthSessionValid()
+  const isAutoLogoutActive = async () => !isPublicRoute() && await isAuthSessionValid()
 
   const clearTimers = () => {
     if (warningTimer) {
@@ -60,6 +63,16 @@ export function useAutoLogout() {
       clearTimeout(forceLogoutTimer)
       forceLogoutTimer = null
     }
+  }
+
+  const scheduleWarningTimer = () => {
+    clearTimers()
+    const config = getAutoLogoutConfig()
+    if (!config.enabled) return
+
+    warningTimer = setTimeout(() => {
+      void showWarning()
+    }, config.warningMinutes * 60 * 1000)
   }
 
   const closeWarning = () => {
@@ -76,7 +89,7 @@ export function useAutoLogout() {
   const logout = async (message?: string) => {
     clearTimers()
     closeWarning()
-    clearAuthSession()
+    await clearAuthSession()
     if (message) {
       ElMessage.warning(message)
     }
@@ -85,16 +98,10 @@ export function useAutoLogout() {
     }
   }
 
-  const resetTimers = () => {
+  const resetTimers = async () => {
     clearTimers()
-    if (!isAutoLogoutActive()) return
-    const config = getAutoLogoutConfig()
-    if (!config.enabled) return
-
-    warningTimer = setTimeout(() => {
-      if (!isAutoLogoutActive()) return
-      void showWarning()
-    }, config.warningMinutes * 60 * 1000)
+    if (!(await isAutoLogoutActive())) return
+    scheduleWarningTimer()
   }
 
   const handleWarningClosed = () => {
@@ -105,28 +112,33 @@ export function useAutoLogout() {
     }
 
     warningVisible = false
-    refreshAuthSessionExpiry()
-    resetTimers()
+    void (async () => {
+      if (await refreshAuthSessionExpiry()) {
+        scheduleWarningTimer()
+      }
+    })()
   }
 
   const showWarning = async () => {
-    if (warningVisible || !isAutoLogoutActive()) return
+    if (warningVisible || !(await isAutoLogoutActive())) return
     const config = getAutoLogoutConfig()
     if (!config.enabled) return
 
     const currentToken = ++warningToken
     warningVisible = true
     forceLogoutTimer = setTimeout(() => {
-      // 如果弹窗已被活动、路由跳转或手动退出关闭，则忽略旧定时器。
-      if (currentToken !== warningToken) {
-        return
-      }
-      if (!isAutoLogoutActive()) {
-        warningVisible = false
-        clearTimers()
-        return
-      }
-      void logout('长时间未操作，已自动退出登录')
+      void (async () => {
+        // 如果弹窗已被活动、路由跳转或手动退出关闭，则忽略旧定时器。
+        if (currentToken !== warningToken) {
+          return
+        }
+        if (!(await isAutoLogoutActive())) {
+          warningVisible = false
+          clearTimers()
+          return
+        }
+        void logout('长时间未操作，已自动退出登录')
+      })()
     }, (config.totalMinutes - config.warningMinutes) * 60 * 1000)
 
     try {
@@ -149,8 +161,9 @@ export function useAutoLogout() {
         return
       }
       warningVisible = false
-      refreshAuthSessionExpiry()
-      resetTimers()
+      if (await refreshAuthSessionExpiry()) {
+        scheduleWarningTimer()
+      }
     } catch (action) {
       if (currentToken !== warningToken) {
         return
@@ -164,17 +177,29 @@ export function useAutoLogout() {
   }
 
   const handleActivity = () => {
-    if (!isAutoLogoutActive()) return
-    if (warningVisible) return
-    refreshAuthSessionExpiry()
-    resetTimers()
+    if (isPublicRoute() || warningVisible || activityRefreshInFlight) return
+    const now = Date.now()
+    if (now - lastActivityRefreshAt < ACTIVITY_REFRESH_THROTTLE_MS) return
+
+    lastActivityRefreshAt = now
+    activityRefreshInFlight = true
+    void (async () => {
+      try {
+        if (await refreshAuthSessionExpiry()) {
+          scheduleWarningTimer()
+        } else {
+          clearTimers()
+        }
+      } finally {
+        activityRefreshInFlight = false
+      }
+    })()
   }
 
   onMounted(() => {
     ACTIVITY_EVENTS.forEach((eventName) => {
       document.addEventListener(eventName, handleActivity, { passive: true })
     })
-    resetTimers()
   })
 
   onBeforeUnmount(() => {
@@ -193,10 +218,14 @@ export function useAutoLogout() {
         closeWarning()
         return
       }
-      if (isAuthSessionValid()) {
-        refreshAuthSessionExpiry()
-      }
-      resetTimers()
+      void (async () => {
+        if (await refreshAuthSessionExpiry()) {
+          lastActivityRefreshAt = Date.now()
+          scheduleWarningTimer()
+        } else {
+          clearTimers()
+        }
+      })()
     },
     { immediate: true }
   )

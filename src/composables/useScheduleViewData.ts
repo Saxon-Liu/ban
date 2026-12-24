@@ -79,6 +79,7 @@ export function useScheduleViewData() {
   return {
     activePeople,
     activeShifts,
+    isPersonArchived,
     isScheduleEditable,
     isShiftArchived,
     loading,

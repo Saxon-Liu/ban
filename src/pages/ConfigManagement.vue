@@ -192,6 +192,51 @@
 
         <section class="config-block">
           <div class="block-head">
+            <div class="block-icon font">
+              <span>Aa</span>
+            </div>
+            <div class="block-copy">
+              <h3>字体大小</h3>
+              <p>调整主要业务页面的显示字号，设置会在重启后保留</p>
+            </div>
+          </div>
+          <div class="block-actions center-align">
+            <el-radio-group
+              v-model="fontSizeSetting"
+              :disabled="savingFontSize"
+              @change="handleFontSizeChange"
+            >
+              <el-radio-button label="small">小</el-radio-button>
+              <el-radio-button label="standard">标准</el-radio-button>
+              <el-radio-button label="large">大</el-radio-button>
+            </el-radio-group>
+          </div>
+        </section>
+
+        <section class="config-block">
+          <div class="block-head">
+            <div class="block-icon update">
+              <el-icon><Refresh /></el-icon>
+            </div>
+            <div class="block-copy">
+              <h3>检查更新</h3>
+              <p>检查 GitHub Releases 中发布的新版本，portable 更新安装将在后续阶段接入</p>
+            </div>
+          </div>
+          <div class="block-actions center-align">
+            <el-button
+              type="primary"
+              plain
+              :loading="checkingUpdates"
+              @click="handleCheckUpdates"
+            >
+              检查更新
+            </el-button>
+          </div>
+        </section>
+
+        <section class="config-block">
+          <div class="block-head">
             <div class="block-icon password">
               <el-icon><Lock /></el-icon>
             </div>
@@ -329,22 +374,25 @@ import {
   Calendar,
   Download,
   Lock,
+  Refresh,
   Upload,
   WarningFilled,
 } from "@element-plus/icons-vue";
-import { dbManager } from "@/repositories/IndexedDBManager";
-import { initializeDefaultShifts } from "@/services/initialization";
 import {
   assertImportPayload,
   checkImportFileSize,
   exportConfiguration,
   ImportValidationError,
+  getImportMultiShiftCount,
   importConfiguration,
+  reinitializeSystem,
+  settingsService,
+  systemService,
   validateImportData,
   holidayService,
 } from "@/services";
 import {
-  clearCustomSecret,
+  getAuthState,
   invalidateAuthSessions,
   saveTextFile,
   setReloadSuccessNotice,
@@ -378,6 +426,9 @@ const importingHolidayJson = ref(false);
 const restoringBuiltinHolidays = ref(false);
 const clearingRemoteHolidays = ref(false);
 const clearingManualHolidays = ref(false);
+const checkingUpdates = ref(false);
+const savingFontSize = ref(false);
+const fontSizeSetting = ref<"small" | "standard" | "large">("standard");
 
 const NARROW_PAGE_BREAKPOINT = 720;
 
@@ -474,13 +525,16 @@ const loadHolidaySummary = async (resetYear = false) => {
   holidayLoading.value = true;
   try {
     holidaySummary.value = await holidayService.getManagementSummary();
+    const previousYear = holidaySyncYear.value;
     if (resetYear || !holidaySyncYear.value) {
       holidaySyncYear.value = holidaySummary.value.builtinYear;
     }
-    holidayYearStats.value = await holidayService.getYearStats(
-      "CN",
-      holidaySyncYear.value,
-    );
+    if (holidaySyncYear.value === previousYear) {
+      holidayYearStats.value = await holidayService.getYearStats(
+        "CN",
+        holidaySyncYear.value,
+      );
+    }
   } catch (error) {
     console.error("加载节假日数据状态失败", error);
   } finally {
@@ -508,6 +562,7 @@ onMounted(() => {
   checkPageWidth();
   window.addEventListener("resize", checkPageWidth);
   loadHolidaySummary(true);
+  loadSettings();
 });
 
 onUnmounted(() => {
@@ -522,6 +577,72 @@ watch(holidaySyncYear, async (year) => {
     holidayLoading.value = false;
   }
 });
+
+const applyFontSizeSetting = (value: "small" | "standard" | "large") => {
+  document.documentElement.dataset.fontSize = value;
+};
+
+const loadSettings = async () => {
+  try {
+    const settings = await settingsService.getSettings();
+    const fontSize = settings.fontSize;
+    fontSizeSetting.value =
+      fontSize === "small" || fontSize === "large" ? fontSize : "standard";
+    applyFontSizeSetting(fontSizeSetting.value);
+  } catch (error) {
+    console.error("加载本地设置失败", error);
+  }
+};
+
+const handleFontSizeChange = async () => {
+  if (savingFontSize.value) return;
+  savingFontSize.value = true;
+  try {
+    applyFontSizeSetting(fontSizeSetting.value);
+    await settingsService.updateSettings({ fontSize: fontSizeSetting.value });
+    ElMessage.success("字体大小已更新");
+  } catch (error) {
+    console.error("保存字体大小失败", error);
+    ElMessage.error("保存字体大小失败");
+    await loadSettings();
+  } finally {
+    savingFontSize.value = false;
+  }
+};
+
+const handleCheckUpdates = async () => {
+  if (checkingUpdates.value) return;
+  checkingUpdates.value = true;
+  try {
+    const result = await systemService.checkForUpdates();
+    if (!result.hasUpdate) {
+      ElMessage.success(`当前已是最新版：${result.currentVersion}`);
+      return;
+    }
+
+    try {
+      await ElMessageBox.confirm(
+        `发现新版本 ${result.latestVersion}，当前版本 ${result.currentVersion}。是否打开下载页面？`,
+        "发现新版本",
+        {
+          confirmButtonText: "打开下载页",
+          cancelButtonText: "稍后再说",
+          type: "success",
+        },
+      );
+      if (result.releaseUrl || result.downloadUrl) {
+        await systemService.openExternal(result.releaseUrl || result.downloadUrl);
+      }
+    } catch (error) {
+      if (error !== "cancel") throw error;
+    }
+  } catch (error) {
+    console.error("检查更新失败", error);
+    ElMessage.error(error instanceof Error ? error.message : "检查更新失败");
+  } finally {
+    checkingUpdates.value = false;
+  }
+};
 
 /**
  * 修改密码
@@ -547,7 +668,7 @@ const handleChangePassword = async () => {
     }
 
     await setCustomSecret(passwordForm.newPassword);
-    invalidateAuthSessions();
+    await invalidateAuthSessions();
     ElMessage.success("密码修改成功，当前登录会话已失效");
     showChangePasswordDialog.value = false;
     passwordForm.currentPassword = "";
@@ -603,6 +724,11 @@ const reinitializeResetPassword = ref(false);
 
 const handleReinitialize = async () => {
   if (reinitializing.value) return;
+  const authState = await getAuthState().catch(() => null);
+  const hasDefaultPassword = Boolean(authState?.hasDefaultPassword);
+  const resetPasswordLabel = hasDefaultPassword
+    ? "同时恢复为默认登录密码"
+    : "同时清除登录密码，重新进入首次设置";
   const confirmMessage = `确认 <strong style="color: var(--el-color-danger);">删除所有数据并重新初始化系统</strong>？<br/>该操作 <strong style="color: var(--el-color-danger);">不可撤销</strong>，请确保已备份。`;
 
   let initialized = false;
@@ -612,7 +738,7 @@ const handleReinitialize = async () => {
           <div>${confirmMessage}</div>
           <div style="display: flex; align-items: center; gap: 8px;">
             <input type="checkbox" id="reset-pwd" style="width: 16px; height: 16px; cursor: pointer;">
-            <label for="reset-pwd" style="cursor: pointer; user-select: none; font-size: 14px;">同时重置登录密码为默认值</label>
+            <label for="reset-pwd" style="cursor: pointer; user-select: none; font-size: 14px;">${resetPasswordLabel}</label>
           </div>
         </div>`,
       "初始化系统",
@@ -643,17 +769,18 @@ const handleReinitialize = async () => {
           instance.confirmButtonLoading = true;
           instance.confirmButtonText = "初始化中...";
           try {
-            await dbManager.deleteDatabase();
-            await initializeDefaultShifts();
             if (reinitializeResetPassword.value) {
-              clearCustomSecret();
               setReloadSuccessNotice(
-                "系统已重新初始化，登录密码已重置为默认值"
+                hasDefaultPassword
+                  ? "系统已重新初始化，登录密码已恢复为默认密码"
+                  : "系统已重新初始化，登录密码已清除，请重新创建"
               );
             } else {
               setReloadSuccessNotice("系统已重新初始化");
             }
-            invalidateAuthSessions();
+            await reinitializeSystem({
+              resetPassword: reinitializeResetPassword.value,
+            });
             initialized = true;
             window.location.reload();
           } catch (error) {
@@ -775,7 +902,20 @@ const handleFileChange = async (event: Event) => {
     const text = await file.text();
     const configData = JSON.parse(text) as unknown;
     assertImportPayload(configData);
-    validateImportData(configData.data);
+    const prepared = validateImportData(configData.data);
+    const importRepairs = prepared.repairs;
+    const multiShiftCount = getImportMultiShiftCount(prepared.data);
+    const compatibilityNotes = [...importRepairs];
+    if (multiShiftCount > 0) {
+      compatibilityNotes.push(`检测到 ${multiShiftCount} 人次同日安排了多个不同班次，导入后会保留并列入排班检查`);
+    }
+    const compatibilityMessage = compatibilityNotes.length > 0
+      ? ` 文件兼容处理：${compatibilityNotes.join("；")}。`
+      : " 支持旧版 1.0 和当前 2.0 配置格式。";
+
+    if (compatibilityNotes.length > 0) {
+      await ElMessageBox.alert(compatibilityMessage, "旧数据兼容检查", { type: "warning" });
+    }
 
     await ElMessageBox.confirm(
       replaceAllBeforeImport.value
@@ -1006,6 +1146,29 @@ const handleHolidayFileChange = async (event: Event) => {
         var(--el-color-primary-light-8),
         var(--el-color-primary-light-9)
       );
+    }
+
+    &.update {
+      color: var(--el-color-success);
+      background: linear-gradient(
+        180deg,
+        var(--el-color-success-light-8),
+        var(--el-color-success-light-9)
+      );
+    }
+
+    &.font {
+      color: var(--el-color-primary);
+      background: linear-gradient(
+        180deg,
+        var(--el-color-primary-light-8),
+        var(--el-color-primary-light-9)
+      );
+
+      span {
+        font-size: 18px;
+        font-weight: 700;
+      }
     }
 
     &.danger {

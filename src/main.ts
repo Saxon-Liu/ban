@@ -24,32 +24,42 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach((to, _from, next) => {
+router.beforeEach(async (to, _from, next) => {
   if (to.meta.public) {
     next()
     return
   }
-  if (!isAuthSessionValid()) {
+  if (!(await isAuthSessionValid())) {
     next({ path: '/login', query: { redirect: to.fullPath } })
   } else {
-    refreshAuthSessionExpiry()
+    await refreshAuthSessionExpiry()
     next()
   }
 })
 
-// 创建应用
-const app = createApp(App)
+if (!window.electronAPI?.isElectron) {
+  document.getElementById('app')!.innerHTML = `
+    <div style="height:100vh;display:flex;align-items:center;justify-content:center;font-family:Arial, sans-serif;color:#303133;background:#f5f7fa;">
+      <div style="padding:24px 28px;border:1px solid #dcdfe6;border-radius:8px;background:#fff;">
+        请在桌面端运行排班系统
+      </div>
+    </div>
+  `
+} else {
+  // 创建应用
+  const app = createApp(App)
 
-applyTheme(getStoredThemeMode())
+  applyTheme(getStoredThemeMode())
 
-app.use(ElementPlus, {
-  locale: zhCn
-})
-app.use(router)
+  app.use(ElementPlus, {
+    locale: zhCn
+  })
+  app.use(router)
 
-// 初始化系统数据
-initializeSystem().catch(error => {
-  console.error('系统初始化失败:', error)
-})
+  // 初始化系统数据
+  initializeSystem().catch(error => {
+    console.error('系统初始化失败:', error)
+  })
 
-app.mount('#app')
+  app.mount('#app')
+}

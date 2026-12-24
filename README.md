@@ -42,8 +42,8 @@ GitHub Release 通常会提供 3 类 Windows 产物：
 ## 首次使用
 
 1. 打开应用并登录。
-2. 默认登录密码为 `0519`。
-3. 忘记密码时可使用恢复码 `519519` 重置。
+2. 使用打包前在本地 `.env.local` 中配置的默认登录密码（未配置内置默认密码的开发模式将在首次启动时引导创建密码）。
+3. 忘记密码时，可使用打包前配置的恢复码重置密码。
 4. 进入“班次管理”确认或调整班次。
 5. 进入“人员管理”录入人员和基础休息天数。
 6. 进入“排班管理”选择月份并开始排班。
@@ -136,8 +136,8 @@ GitHub Release 通常会提供 3 类 Windows 产物：
 ## 登录与安全
 
 - 本系统使用本地口令登录，不是服务端账号体系
-- 默认登录密码：`0519`
-- 默认恢复码：`519519`
+- 默认登录密码与恢复码不再硬编码在源码中，而是在打包前通过本机 `.env.local`（或 CI 环境变量）配置，并在构建时仅以 SHA-256 哈希注入主进程
+- `.env.local` 已被 `.gitignore` 忽略，不会上传到 Git 仓库
 - 修改密码、重置密码、初始化系统后，已有登录会话会失效
 - 自定义密码以哈希形式保存在本地
 - 支持无操作自动退出和会话续期
@@ -235,8 +235,16 @@ npm install
 
 ### 构建与打包
 
+打包前需要配置本机默认密码和恢复码：
+
+- 首次运行任意打包命令（或手动运行 `npm run check:auth-config`）时，如果本地缺少 `.env.local` 或配置不完整，终端会自动引导输入并生成 `.env.local`
+- 也可以复制 `.env.example` 为 `.env.local` 并填写 `APP_DEFAULT_PASSWORD` 与 `APP_RESET_CODE`
+- `.env.local` 已被 `.gitignore` 忽略，不会被提交到仓库
+- 如果使用 GitHub Actions 自动发布，请在仓库 Settings -> Secrets and variables -> Actions 中配置 `APP_DEFAULT_PASSWORD` 与 `APP_RESET_CODE`
+
 | 命令 | 产物/用途 |
 | --- | --- |
+| `npm run check:auth-config` | 检查并引导生成打包前本地安全配置文件 `.env.local` |
 | `npm run build:desktop` | 只构建桌面应用所需的 `dist` 和 `dist-electron`，不生成安装包 |
 | `npm run pack:dir` | 生成未压缩的本地目录，适合快速验证打包后行为 |
 | `npm run build:portable` | 生成便携版 `ban-<version>-portable.exe` |
@@ -252,10 +260,11 @@ release/<version>/
 
 `build:portable`、`build:setup`、`build:green`、`build:all` 和 `pack:dir` 会在打包前执行：
 
-1. 清理当前版本的 `release/<version>/`
-2. 更新内置节假日数据
-3. 执行 `build:desktop`
-4. 运行 `electron-builder`
+1. 检查/引导生成本地 `.env.local` 安全配置
+2. 清理当前版本的 `release/<version>/`
+3. 更新内置节假日数据
+4. 执行 `build:desktop`
+5. 运行 `electron-builder`
 
 ### 发布文件命名
 

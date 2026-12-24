@@ -2,7 +2,9 @@
   <div class="login-container">
     <div class="login-card">
       <h2 class="login-title">排班系统</h2>
-      <p class="login-subtitle">请输入密钥登录</p>
+      <p class="login-subtitle">
+        {{ authInitialized ? '请输入密钥登录' : '首次使用，请创建登录密码' }}
+      </p>
       <el-form
         ref="formRef"
         :model="form"
@@ -10,6 +12,7 @@
         label-width="0"
         @submit.prevent="handleLogin"
       >
+        <template v-if="authInitialized">
         <el-form-item prop="secretKey">
           <el-input
             v-model="form.secretKey"
@@ -20,6 +23,29 @@
             :prefix-icon="Lock"
           />
         </el-form-item>
+        </template>
+        <template v-else>
+          <el-form-item prop="setupPassword">
+            <el-input
+              v-model="form.setupPassword"
+              type="password"
+              placeholder="请创建登录密码"
+              size="large"
+              show-password
+              :prefix-icon="Lock"
+            />
+          </el-form-item>
+          <el-form-item prop="setupConfirm">
+            <el-input
+              v-model="form.setupConfirm"
+              type="password"
+              placeholder="请再次输入登录密码"
+              size="large"
+              show-password
+              :prefix-icon="Lock"
+            />
+          </el-form-item>
+        </template>
         <el-form-item>
           <el-button
             type="primary"
@@ -28,10 +54,10 @@
             :loading="loading"
             @click="handleLogin"
           >
-            登录
+            {{ authInitialized ? '登录' : '创建并进入' }}
           </el-button>
         </el-form-item>
-        <el-form-item>
+        <el-form-item v-if="authInitialized">
           <el-button
             type="info"
             link
@@ -77,7 +103,9 @@
         </el-form-item>
         <el-form-item>
           <el-radio-group v-model="resetMode" @change="resetForm.customKey = ''">
-            <el-radio label="default">恢复为默认密码</el-radio>
+            <el-radio label="default">
+              {{ hasDefaultPassword ? '恢复为默认密码' : '清除密码后重新创建' }}
+            </el-radio>
             <el-radio label="custom">自定义新密码</el-radio>
           </el-radio-group>
         </el-form-item>
@@ -107,16 +135,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onBeforeUnmount, onMounted } from 'vue'
 import { Lock } from '@element-plus/icons-vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
   clearCustomSecret,
+  createInitialPassword,
+  getAuthState,
   invalidateAuthSessions,
+  loginWithSecret,
   setCustomSecret,
-  startAuthSession,
-  verifyLoginSecret,
   verifyResetCode,
 } from '@/utils'
 
@@ -125,6 +154,8 @@ const route = useRoute()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
 const resetLoading = ref(false)
+const authInitialized = ref(true)
+const hasDefaultPassword = ref(false)
 
 const showResetDialog = ref(false)
 const resetFormRef = ref<FormInstance>()
@@ -198,14 +229,20 @@ const handleResetPassword = async () => {
     syncResetFailState()
 
     if (resetMode.value === 'default') {
-      clearCustomSecret()
-      ElMessage.success('密码已恢复为默认值，请使用默认密码登录')
+      await clearCustomSecret()
+      authInitialized.value = hasDefaultPassword.value
+      ElMessage.success(
+        hasDefaultPassword.value
+          ? '已恢复为默认密码，请使用默认密码登录'
+          : '密码已清除，请重新创建登录密码'
+      )
     } else {
       await setCustomSecret(resetForm.customKey)
+      authInitialized.value = true
       ElMessage.success('密码已重置，请使用新密码登录')
     }
 
-    invalidateAuthSessions()
+    await invalidateAuthSessions()
     clearFailState()
 
     showResetDialog.value = false
@@ -224,7 +261,9 @@ onBeforeUnmount(() => {
 })
 
 const form = reactive({
-  secretKey: ''
+  secretKey: '',
+  setupPassword: '',
+  setupConfirm: '',
 })
 
 const LOGIN_FAIL_STORAGE_KEY = 'login-fail-state'
@@ -363,18 +402,41 @@ const resetCooldownRemainingText = computed(() => {
 syncFailState()
 syncResetFailState()
 
-const createAuthToken = () => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
-}
-
 const rules: FormRules = {
   secretKey: [
     { required: true, message: '请输入密钥', trigger: 'blur' }
-  ]
+  ],
+  setupPassword: [
+    { required: true, message: '请创建登录密码', trigger: 'blur' },
+    { min: 4, message: '密码长度不能少于4位', trigger: 'blur' },
+  ],
+  setupConfirm: [
+    {
+      validator: (_rule, value, callback) => {
+        if (!value) {
+          callback(new Error('请再次输入登录密码'))
+          return
+        }
+        if (value !== form.setupPassword) {
+          callback(new Error('两次输入的密码不一致'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
 }
+
+onMounted(async () => {
+  try {
+    const state = await getAuthState()
+    authInitialized.value = state.initialized
+    hasDefaultPassword.value = Boolean(state.hasDefaultPassword)
+  } catch (error) {
+    console.error('[auth-state-error]', error)
+  }
+})
 
 const handleLogin = async () => {
   if (!formRef.value || loading.value) return
@@ -394,7 +456,18 @@ const handleLogin = async () => {
   }
 
   try {
-    if (!(await verifyLoginSecret(form.secretKey))) {
+    if (!authInitialized.value) {
+      if (!(await createInitialPassword(form.setupPassword))) {
+        ElMessage.error('创建密码失败')
+        return
+      }
+      ElMessage.success('密码创建成功')
+      const redirect = (route.query.redirect as string) || '/schedule'
+      await router.push(redirect)
+      return
+    }
+
+    if (!(await loginWithSecret(form.secretKey))) {
       const state = syncFailState()
       state.count += 1
       if (state.count >= 5) {
@@ -414,7 +487,6 @@ const handleLogin = async () => {
 
     clearFailState()
     syncFailState()
-    startAuthSession(createAuthToken())
     ElMessage.success('登录成功')
 
     const redirect = (route.query.redirect as string) || '/schedule'

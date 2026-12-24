@@ -30,6 +30,9 @@ jobs:
         run: npm run holidays:update:strict
 
       - name: Build release packages
+        env:
+          APP_DEFAULT_PASSWORD: ${{ secrets.APP_DEFAULT_PASSWORD }}
+          APP_RESET_CODE: ${{ secrets.APP_RESET_CODE }}
         run: npm run build:all
 
       - name: Upload workflow artifacts

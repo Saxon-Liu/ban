@@ -1,61 +1,37 @@
-import {
-  AUTH_CREDENTIAL_VERSION_KEY,
-  AUTH_EXPIRY_HOURS,
-  AUTH_EXPIRY_KEY,
-  AUTH_SESSION_VERSION_KEY,
-  AUTH_STORAGE_KEY,
-} from './constants'
-import { getAuthCredentialVersion } from './credentials'
+import { invokeApp } from '@/api'
 
-export function clearAuthSession(): void {
-  localStorage.removeItem(AUTH_STORAGE_KEY)
-  localStorage.removeItem(AUTH_EXPIRY_KEY)
-  localStorage.removeItem(AUTH_SESSION_VERSION_KEY)
+export interface AuthState {
+  initialized: boolean
+  hasCustomPassword: boolean
+  hasDefaultPassword?: boolean
 }
 
-export function startAuthSession(token: string): void {
-  const nextExpiry = Date.now() + AUTH_EXPIRY_HOURS * 60 * 60 * 1000
-  localStorage.setItem(AUTH_STORAGE_KEY, token)
-  localStorage.setItem(AUTH_EXPIRY_KEY, String(nextExpiry))
-  localStorage.setItem(AUTH_SESSION_VERSION_KEY, String(getAuthCredentialVersion()))
+export async function getAuthState(): Promise<AuthState> {
+  return invokeApp<AuthState>('auth.getState')
 }
 
-export function isAuthSessionValid(): boolean {
-  const token = localStorage.getItem(AUTH_STORAGE_KEY)
-  const expiry = Number(localStorage.getItem(AUTH_EXPIRY_KEY))
-  const sessionVersion = Number(localStorage.getItem(AUTH_SESSION_VERSION_KEY))
-  const currentVersion = getAuthCredentialVersion()
-
-  if (!token || !Number.isFinite(expiry) || !Number.isInteger(sessionVersion)) {
-    return false
-  }
-
-  if (sessionVersion !== currentVersion) {
-    clearAuthSession()
-    return false
-  }
-
-  if (Date.now() > expiry) {
-    clearAuthSession()
-    return false
-  }
-
-  return true
+export async function createInitialPassword(password: string): Promise<boolean> {
+  const result = await invokeApp<{ success: boolean }>('auth.createPassword', password)
+  return result.success
 }
 
-export function refreshAuthSessionExpiry(): boolean {
-  if (!isAuthSessionValid()) {
-    return false
-  }
-
-  const nextExpiry = Date.now() + AUTH_EXPIRY_HOURS * 60 * 60 * 1000
-  localStorage.setItem(AUTH_EXPIRY_KEY, String(nextExpiry))
-  return true
+export async function clearAuthSession(): Promise<void> {
+  await invokeApp('auth.logout')
 }
 
-export function invalidateAuthSessions(): number {
-  const nextVersion = getAuthCredentialVersion() + 1
-  localStorage.setItem(AUTH_CREDENTIAL_VERSION_KEY, String(nextVersion))
-  clearAuthSession()
-  return nextVersion
+export async function loginWithSecret(secret: string): Promise<boolean> {
+  const result = await invokeApp<{ success: boolean }>('auth.login', secret)
+  return result.success
+}
+
+export async function isAuthSessionValid(): Promise<boolean> {
+  return invokeApp<boolean>('auth.isSessionValid')
+}
+
+export async function refreshAuthSessionExpiry(): Promise<boolean> {
+  return invokeApp<boolean>('auth.refreshSession')
+}
+
+export async function invalidateAuthSessions(): Promise<number> {
+  return invokeApp<number>('auth.invalidateSessions')
 }

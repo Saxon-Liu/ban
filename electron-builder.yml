@@ -6,6 +6,7 @@ directories:
 files:
   - dist/**/*
   - dist-electron/**/*
+  - node_modules/sql.js/dist/sql-wasm.wasm
   - resources/**/*
   - package.json
 artifactName: ban-${version}-green.${ext}

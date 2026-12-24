@@ -38,6 +38,8 @@ interface Window {
   electronAPI?: {
     getAppContext: () => Promise<ElectronAppContext>
     getVersion: () => Promise<string>
+    invokeAppAction: <T = unknown>(action: string, ...args: unknown[]) => Promise<T>
+    openExternal: (url: string) => Promise<{ success: boolean }>
     exportLog: () => Promise<ElectronExportLogResult>
     logRenderer: (payload: {
       level?: 'info' | 'warn' | 'error'

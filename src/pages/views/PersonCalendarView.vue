@@ -53,6 +53,20 @@
                                 : `剩余 ${getRemainingRestDays(person.id)} 天`
                           }}
                         </el-tag>
+                        <el-tag
+                          v-if="getPersonAuditSummary(person.id).missing > 0"
+                          size="small"
+                          type="warning"
+                        >
+                          漏排 {{ getPersonAuditSummary(person.id).missing }} 天
+                        </el-tag>
+                        <el-tag
+                          v-if="getPersonAuditSummary(person.id).multiple > 0"
+                          size="small"
+                          type="danger"
+                        >
+                          多班 {{ getPersonAuditSummary(person.id).multiple }} 天
+                        </el-tag>
                       </div>
                     </div>
                     <div class="header-actions">
@@ -108,7 +122,10 @@
                   <div
                     class="calendar-date-cell"
                     :class="[
-                      { 'is-outside-month': !isCurrentMonthDate(data.day) },
+                      {
+                        'is-outside-month': !isCurrentMonthDate(data.day),
+                        'is-multi-shift': isMultiShiftDate(person.id, data.day),
+                      },
                       getHolidayCellClass(data.day),
                     ]"
                     @click="handleCellClick(person.id, data.day, $event)"
@@ -119,41 +136,43 @@
                         :class="{ 'is-weekend': isWeekend(data.day) && !getHolidayEntry(data.day) }"
                         >{{ formatMonthDay(data.day) }}</span
                       >
-                      <el-tooltip
-                        v-if="getHolidayEntry(data.day)"
-                        :content="`${getHolidayEntry(data.day)?.label}（${getHolidayEntry(data.day)?.typeLabel}）`"
-                        placement="top"
-                        effect="light"
-                      >
+                      <div class="date-top-badges">
                         <span
-                          class="holiday-badge"
-                          :class="getHolidayEntry(data.day)?.type"
+                          v-if="isMultiShiftDate(person.id, data.day)"
+                          class="multi-shift-badge"
+                          title="同一天安排了多个不同班次"
                         >
-                          {{ getHolidayEntry(data.day)?.marker }}
-                          {{ getHolidayEntry(data.day)?.label }}
+                          多班
                         </span>
-                      </el-tooltip>
+                        <el-tooltip
+                          v-if="getHolidayEntry(data.day)"
+                          :content="`${getHolidayEntry(data.day)?.label}（${getHolidayEntry(data.day)?.typeLabel}）`"
+                          placement="top"
+                          effect="light"
+                        >
+                          <span
+                            class="holiday-badge"
+                            :class="getHolidayEntry(data.day)?.type"
+                          >
+                            {{ getHolidayEntry(data.day)?.marker }}
+                            {{ getHolidayEntry(data.day)?.label }}
+                          </span>
+                        </el-tooltip>
+                      </div>
                     </div>
                     <div class="date-content">
-                      <template v-if="getSchedule(person.id, data.day)">
+                      <template v-if="getSchedules(person.id, data.day).length > 0">
                         <el-tag
+                          v-for="schedule in getSchedules(person.id, data.day)"
+                          :key="schedule.id"
                           size="default"
                           class="shift-tag"
                           disable-transitions
-                          :closable="
-                            isScheduleEditable(
-                              person.id,
-                              getSchedule(person.id, data.day)!.shiftId
-                            )
-                          "
-                          :style="getShiftTagStyle(getSchedule(person.id, data.day)!.shiftId)"
-                          @close.stop="removeSchedule(person.id, data.day)"
+                          :closable="isScheduleEditable(person.id, schedule.shiftId)"
+                          :style="getShiftTagStyle(schedule.shiftId)"
+                          @close.stop="removeSchedule(person.id, data.day, schedule.shiftId)"
                         >
-                          {{
-                            getShiftName(
-                              getSchedule(person.id, data.day)!.shiftId
-                            )
-                          }}
+                          {{ getShiftName(schedule.shiftId) }}
                         </el-tag>
                       </template>
                       <template v-else>
@@ -300,6 +319,7 @@ import { repositories } from "@/repositories";
 import { useScheduleViewData } from "@/composables/useScheduleViewData";
 import {
   buildPersonStatistics,
+  evaluateScheduleRules,
   getRestShiftId,
   holidayService,
   scheduleService,
@@ -350,6 +370,7 @@ const currentMonth = toRef(props, "currentMonth");
 const {
   activePeople,
   activeShifts,
+  isPersonArchived,
   isScheduleEditable,
   loading,
   mergeSchedules,
@@ -397,13 +418,57 @@ const monthLabel = computed(() =>
   dayjs(`${currentMonth.value}-01`).format("YYYY年MM月")
 );
 
-const scheduleMap = computed(() => {
-  const map = new Map<string, Schedule>();
-  schedules.value.forEach((schedule) => {
-    map.set(`${schedule.personId}-${schedule.date}`, schedule);
+const shiftOrderMap = computed(() => {
+  const map = new Map<string, number>();
+  shifts.value.forEach((shift, index) => {
+    map.set(shift.id, index);
   });
   return map;
 });
+
+const scheduleMap = computed(() => {
+  const map = new Map<string, Schedule[]>();
+  schedules.value.forEach((schedule) => {
+    const key = `${schedule.personId}-${schedule.date}`;
+    const bucket = map.get(key);
+    if (bucket) bucket.push(schedule);
+    else map.set(key, [schedule]);
+  });
+  map.forEach((bucket) => {
+    if (bucket.length > 1) {
+      bucket.sort(
+        (a, b) =>
+          (shiftOrderMap.value.get(a.shiftId) ?? Number.MAX_SAFE_INTEGER) -
+          (shiftOrderMap.value.get(b.shiftId) ?? Number.MAX_SAFE_INTEGER)
+      );
+    }
+  });
+  return map;
+});
+
+const personAuditSummaryMap = computed(() => {
+  const summary = new Map<string, { missing: number; multiple: number }>();
+  if (!currentMonth.value) return summary;
+  const findings = evaluateScheduleRules({
+    month: currentMonth.value,
+    people: people.value,
+    shifts: shifts.value,
+    schedules: schedules.value,
+  });
+  findings.forEach((finding) => {
+    const item = summary.get(finding.personId) || { missing: 0, multiple: 0 };
+    if (finding.ruleId === "missing-schedule") item.missing += 1;
+    if (finding.ruleId === "multiple-shifts-per-day") item.multiple += 1;
+    summary.set(finding.personId, item);
+  });
+  return summary;
+});
+
+const getPersonAuditSummary = (personId: string) =>
+  personAuditSummaryMap.value.get(personId) || { missing: 0, multiple: 0 };
+
+const isMultiShiftDate = (personId: string, date: string) =>
+  new Set(getSchedules(personId, date).map((schedule) => schedule.shiftId)).size > 1;
 
 const selectedPeople = computed(() =>
   selectedPersonIds.value
@@ -557,8 +622,8 @@ const setMonth = async (month: string) => {
   emit("update:current-month", month);
 };
 
-const getSchedule = (personId: string, date: string) => {
-  return scheduleMap.value.get(`${personId}-${date}`) || null;
+const getSchedules = (personId: string, date: string) => {
+  return scheduleMap.value.get(personId + '-' + date) || [];
 };
 
 const getShiftName = (shiftId: string) =>
@@ -603,6 +668,7 @@ const assignShiftToPerson = async (
   date: string
 ) => {
   try {
+    const existingSchedules = getSchedules(personId, date);
     const result = await scheduleService.assignShiftToPerson({
       personId,
       shiftId,
@@ -615,7 +681,11 @@ const assignShiftToPerson = async (
     if (result.schedule) {
       mergeSchedules(result.schedule);
     }
-    ElMessage.success(result.outcome === "updated" ? "已更新班次" : "排班成功");
+    if (result.outcome === "created" && existingSchedules.length > 0) {
+      ElMessage.warning("已添加班次；该日现在排了多个班次，请在排班检查中确认");
+    } else {
+      ElMessage.success("排班成功");
+    }
   } catch (error: any) {
     if (error === "cancel") return;
     console.error("排班失败", error);
@@ -623,15 +693,12 @@ const assignShiftToPerson = async (
   }
 };
 
-const removeSchedule = async (personId: string, date: string) => {
-  const schedule = getSchedule(personId, date);
-  if (!schedule) return;
-
+const removeSchedule = async (personId: string, date: string, shiftId: string) => {
   try {
     const removed = await scheduleService.removeScheduleByIdentity(
       personId,
       date,
-      schedule.shiftId
+      shiftId
     );
     if (removed) {
       removeSchedulesByIds([removed.id]);
@@ -644,12 +711,8 @@ const removeSchedule = async (personId: string, date: string) => {
 };
 
 const handleCellClick = (personId: string, date: string, event: Event) => {
-  const existingSchedule = getSchedule(personId, date);
-  if (
-    existingSchedule &&
-    !isScheduleEditable(personId, existingSchedule.shiftId)
-  ) {
-    ElMessage.warning("该历史排班关联人员或班次已删除，只允许查看，不可修改");
+  if (isPersonArchived(personId)) {
+    ElMessage.warning("该历史排班关联人员已删除，只允许查看，不可修改");
     return;
   }
   quickSelect.personId = personId;
@@ -1070,6 +1133,11 @@ defineExpose({
       color: var(--el-color-danger);
     }
   }
+
+  &.is-multi-shift {
+    border: 1px solid var(--el-color-danger-light-5);
+    box-shadow: inset 0 0 0 1px var(--el-color-danger-light-8);
+  }
 }
 
 .date-top {
@@ -1078,6 +1146,25 @@ defineExpose({
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 4px;
+
+  .date-top-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .multi-shift-badge {
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 600;
+    color: var(--el-color-danger);
+    background: var(--el-color-danger-light-9);
+    border: 1px solid var(--el-color-danger-light-5);
+    white-space: nowrap;
+  }
 
   .day {
     font-size: 16px;
@@ -1118,8 +1205,10 @@ defineExpose({
 .date-content {
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 3px;
   padding: 4px 0;
   min-height: 32px;
 

@@ -455,13 +455,7 @@ const initSortable = () => {
               id: p.id,
               data: { order: idx + 1 },
             }));
-            if (repositories.people.batchUpdate) {
-              await repositories.people.batchUpdate(updates);
-            } else {
-              for (const u of updates) {
-                await repositories.people.update(u.id, u.data);
-              }
-            }
+            await repositories.people.batchUpdate(updates);
           } catch (error) {
             console.error("更新排序失败:", error);
             ElMessage.error("排序保存失败");
