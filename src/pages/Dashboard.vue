@@ -1,7 +1,6 @@
 <template>
-  <div class="dashboard-page">
-    <!-- 小屏幕/窄屏模式：使用 Tabs -->
-    <div v-if="isMobile" class="dashboard-tabs-container">
+  <div ref="dashboardElement" class="dashboard-page">
+    <div v-if="layoutMode === 'single-column'" class="dashboard-tabs-container">
       <el-tabs v-model="activeTab" type="border-card" class="dashboard-tabs">
         <el-tab-pane label="人员管理" name="people">
           <div class="tab-content-wrapper">
@@ -26,116 +25,155 @@
       </el-tabs>
     </div>
 
-    <!-- 大屏幕模式：双列布局 -->
-    <div v-else class="dashboard-layout">
-      <el-row :gutter="20" class="dashboard-row">
-        <el-col :span="12" class="dashboard-col">
-          <PeoplePage />
-        </el-col>
-        <el-col :span="12" class="dashboard-col">
-          <ShiftsPage />
-        </el-col>
-      </el-row>
+    <div v-else-if="layoutMode === 'two-column-tabs'" class="dashboard-column-layout">
+      <section class="dashboard-column">
+        <el-tabs v-model="leftColumnTab" type="border-card" class="column-tabs">
+          <el-tab-pane label="人员管理" name="people">
+            <div class="column-panel"><PeoplePage /></div>
+          </el-tab-pane>
+          <el-tab-pane label="班次管理" name="shifts">
+            <div class="column-panel"><ShiftsPage /></div>
+          </el-tab-pane>
+        </el-tabs>
+      </section>
 
-      <el-row :gutter="20" class="dashboard-row">
-        <el-col :span="12" class="dashboard-col">
-          <ExtraRestPage />
-        </el-col>
-        <el-col :span="12" class="dashboard-col">
-          <ConfigPage />
-        </el-col>
-      </el-row>
+      <section class="dashboard-column">
+        <el-tabs v-model="rightColumnTab" type="border-card" class="column-tabs">
+          <el-tab-pane label="补休管理" name="extraRest">
+            <div class="column-panel"><ExtraRestPage /></div>
+          </el-tab-pane>
+          <el-tab-pane label="配置管理" name="config">
+            <div class="column-panel"><ConfigPage /></div>
+          </el-tab-pane>
+        </el-tabs>
+      </section>
+    </div>
+
+    <div v-else class="dashboard-grid">
+      <div class="dashboard-grid-cell"><PeoplePage /></div>
+      <div class="dashboard-grid-cell"><ShiftsPage /></div>
+      <div class="dashboard-grid-cell"><ExtraRestPage /></div>
+      <div class="dashboard-grid-cell"><ConfigPage /></div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import PeoplePage from './People.vue'
 import ShiftsPage from './Shifts.vue'
 import ExtraRestPage from './ExtraRest.vue'
 import ConfigPage from './ConfigManagement.vue'
 
-const isMobile = ref(false)
-const activeTab = ref('people')
+type LayoutMode = 'single-column' | 'two-column-tabs' | 'four-grid'
 
-const checkScreenSize = () => {
-  // 当宽度小于 1200px 时切换为 Tabs 模式，因为双列布局在较窄屏幕下会显得拥挤
-  isMobile.value = window.innerWidth < 1200
+const SINGLE_COLUMN_MAX_WIDTH = 1100
+const FOUR_GRID_MIN_WIDTH = 1440
+const FOUR_GRID_MIN_HEIGHT = 850
+
+const dashboardElement = ref<HTMLElement | null>(null)
+const layoutMode = ref<LayoutMode>('two-column-tabs')
+const activeTab = ref('people')
+const leftColumnTab = ref('people')
+const rightColumnTab = ref('extraRest')
+let dashboardResizeObserver: ResizeObserver | null = null
+
+const updateLayoutMode = () => {
+  const element = dashboardElement.value
+  if (!element) return
+
+  const { width, height } = element.getBoundingClientRect()
+  if (width < SINGLE_COLUMN_MAX_WIDTH) {
+    layoutMode.value = 'single-column'
+  } else if (width >= FOUR_GRID_MIN_WIDTH && height >= FOUR_GRID_MIN_HEIGHT) {
+    layoutMode.value = 'four-grid'
+  } else {
+    layoutMode.value = 'two-column-tabs'
+  }
 }
 
 onMounted(() => {
-  checkScreenSize()
-  window.addEventListener('resize', checkScreenSize)
+  updateLayoutMode()
+  if (dashboardElement.value) {
+    dashboardResizeObserver = new ResizeObserver(updateLayoutMode)
+    dashboardResizeObserver.observe(dashboardElement.value)
+  }
 })
 
 onUnmounted(() => {
-  window.removeEventListener('resize', checkScreenSize)
+  dashboardResizeObserver?.disconnect()
 })
 </script>
 
 <style lang="scss" scoped>
 .dashboard-page {
   height: 100%;
-  // padding: 10px;
+  min-height: 0;
   box-sizing: border-box;
   overflow: hidden;
+}
 
-  // Tabs 模式样式
-  .dashboard-tabs-container {
+.dashboard-tabs-container,
+.dashboard-column-layout,
+.dashboard-column,
+.dashboard-grid,
+.dashboard-grid-cell {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dashboard-tabs-container,
+.dashboard-column,
+.dashboard-column-layout {
+  display: flex;
+}
+
+.dashboard-column-layout {
+  gap: 16px;
+}
+
+.dashboard-column {
+  flex: 1;
+  overflow: hidden;
+}
+
+.dashboard-tabs,
+.column-tabs {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+
+  :deep(.el-tabs__content) {
+    flex: 1;
+    min-height: 0;
+    padding: 12px;
+    overflow: hidden;
+  }
+
+  :deep(.el-tab-pane) {
     height: 100%;
     min-height: 0;
-    
-    .dashboard-tabs {
-      height: 100%;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-
-      :deep(.el-tabs__content) {
-        flex: 1;
-        min-height: 0;
-        padding: 15px;
-        overflow: hidden;
-      }
-
-      :deep(.el-tab-pane) {
-        height: 100%;
-        min-height: 0;
-      }
-    }
-
-    .tab-content-wrapper {
-      height: 100%;
-      min-height: 0;
-      overflow-x: hidden;
-      overflow-y: auto;
-    }
   }
+}
 
-  // 原有 Grid 模式样式
-  .dashboard-layout {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    gap: 20px;
-  }
+.column-panel,
+.tab-content-wrapper {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
 
-  .dashboard-row {
-    flex: 1;
-    min-height: 0; // Critical for nested flex scrolling
-  }
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
 
-  .dashboard-col {
-    height: 100%;
-  }
-
-  .card-header {
-    height: 32px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-weight: 600;
-  }
+.dashboard-grid-cell {
+  overflow: hidden;
 }
 </style>
