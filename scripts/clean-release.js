@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const readline = require("readline/promises");
 
 const pkg = require("../package.json");
 
@@ -32,12 +33,12 @@ function makeWritable(targetPath) {
   fs.chmodSync(targetPath, 0o666);
 }
 
-function removeTarget(targetPath, retries = 8) {
+function removeTarget(targetPath, retries = 12) {
   fs.rmSync(targetPath, {
     recursive: true,
     force: true,
     maxRetries: retries,
-    retryDelay: 500,
+    retryDelay: 750,
   });
 }
 
@@ -54,45 +55,89 @@ function explainFailure(error) {
   console.error("Close the packaged app and File Explorer windows, wait a few seconds, then retry.");
 }
 
-assertSafeTarget(target);
+async function confirmOverwrite() {
+  if (process.env.RELEASE_OVERWRITE === "1") {
+    return true;
+  }
 
-if (!fs.existsSync(target)) {
-  console.log("cleaned", target);
-  process.exit(0);
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error(`检测到版本 ${pkg.version} 的打包目录已存在：${target}`);
+    console.error("当前环境无法交互确认。确认覆盖时请设置 RELEASE_OVERWRITE=1。");
+    return false;
+  }
+
+  const prompt = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
+  try {
+    const answer = await prompt.question(
+      `检测到版本 ${pkg.version} 的打包目录已存在，确认删除旧产物并重新打包吗？[y/N] `
+    );
+    const normalizedAnswer = answer.trim().toLowerCase();
+    return normalizedAnswer === "y" || normalizedAnswer === "yes";
+  } finally {
+    prompt.close();
+  }
 }
 
-try {
-  removeTarget(target);
-  console.log("cleaned", target);
-  process.exit(0);
-} catch (firstError) {
+async function confirmCleanupRetry() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    return true;
+  }
+
+  const prompt = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
   try {
-    makeWritable(target);
-    removeTarget(target, 12);
-    console.log("cleaned", target);
-    process.exit(0);
-  } catch (secondError) {
-    const staleTarget = path.join(
-      releaseRoot,
-      `${pkg.version}.stale-${Date.now()}`
+    const answer = await prompt.question(
+      `清理失败。请关闭所有打开 ${target} 的资源管理器窗口和运行中的程序，按回车重试，输入 N 停止重试。`
     );
+    return answer.trim().toLowerCase() !== "n";
+  } finally {
+    prompt.close();
+  }
+}
+
+async function main() {
+  assertSafeTarget(target);
+
+  if (!fs.existsSync(target)) {
+    console.log("当前版本无旧打包产物，继续打包。");
+    return;
+  }
+
+  if (!(await confirmOverwrite())) {
+    console.log("已取消打包，原有产物已保留。");
+    process.exitCode = 1;
+    return;
+  }
+
+  try {
+    removeTarget(target);
+    console.log("cleaned", target);
+  } catch (firstError) {
+    if (!(await confirmCleanupRetry())) {
+      console.log("已停止清理，未继续打包。");
+      process.exitCode = 1;
+      return;
+    }
 
     try {
-      assertSafeTarget(staleTarget);
-      fs.renameSync(target, staleTarget);
-      console.warn(`renamed locked release directory to ${staleTarget}`);
-
-      try {
-        removeTarget(staleTarget, 4);
-      } catch {
-        console.warn(`stale release directory could not be removed yet: ${staleTarget}`);
-      }
-
+      makeWritable(target);
+      removeTarget(target, 30);
       console.log("cleaned", target);
-      process.exit(0);
-    } catch {
+    } catch (secondError) {
       explainFailure(secondError || firstError);
-      process.exit(1);
+      process.exitCode = 1;
     }
   }
 }
+
+main().catch((error) => {
+  console.error(error && error.stack ? error.stack : error);
+  process.exitCode = 1;
+});

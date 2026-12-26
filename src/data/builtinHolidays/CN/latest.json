@@ -1,7 +1,7 @@
 {
   "source": "builtin",
-  "generatedAt": "2026-12-26T11:52:19.535Z",
-  "sourceUrl": "https://unpkg.com/holiday-calendar/data/CN/2027.json",
+  "generatedAt": "2026-12-26T13:17:24.680Z",
+  "sourceUrl": "https://gcore.jsdelivr.net/gh/cg-zhou/holiday-calendar@main/data/CN/2027.json",
   "data": {
     "year": 2027,
     "region": "CN",

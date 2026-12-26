@@ -207,6 +207,7 @@ const WHITELISTED_APP_ACTIONS = [
   'schedules.getByPersonAndDate',
   'schedules.getAllByPersonAndDate',
   'schedules.create',
+  'schedules.batchCreate',
   'schedules.update',
   'schedules.delete',
   'schedules.batchUpdate',

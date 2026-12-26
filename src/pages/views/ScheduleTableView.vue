@@ -373,7 +373,7 @@
 
     <el-dialog v-model="showScheduleAudit" title="当月排班检查" width="760px">
       <p class="schedule-audit-description">
-        “未排”表示在册人员当天没有任何班次记录；“同日多班”表示当天安排了两个或以上不同班次。这些是提醒，排班人可按实际情况确认。
+        “未排”表示在册人员当天没有任何班次记录；历史记录中仍可能存在同日多班，需要调整为每天一个班次。
       </p>
       <el-table :data="scheduleRuleGroups" max-height="560" size="small" empty-text="本月没有发现漏排或同日多班">
         <el-table-column prop="date" label="日期" width="112" />
@@ -1508,11 +1508,20 @@ const handleCellDrop = async (
         return;
       }
 
-      const existingTargetSlot = schedules.value.find(
-        (schedule) => schedule.personId === dragData.personId && schedule.date === date && schedule.shiftId === shiftId
+      const sourceSchedule = schedules.value.find(
+        (schedule) =>
+          schedule.personId === dragData.personId &&
+          schedule.date === dragData.sourceDate &&
+          schedule.shiftId === dragData.sourceShiftId
       );
-      if (existingTargetSlot) {
-        ElMessage.warning("该员工当天已安排此班次");
+      const existingTargetSchedule = schedules.value.find(
+        (schedule) =>
+          schedule.personId === dragData.personId &&
+          schedule.date === date &&
+          schedule.id !== sourceSchedule?.id
+      );
+      if (existingTargetSchedule) {
+        ElMessage.warning(`${getPersonName(dragData.personId)} 在 ${date} 已有排班，不能重复安排`);
         handleDragEnd();
         return;
       }
@@ -1558,19 +1567,7 @@ const handleCellDrop = async (
       });
       replaceSchedules(result.updatedSchedules);
       mergeSchedules(result.movedSchedule);
-      const distinctTargetShifts = new Set(
-        schedules.value
-          .filter(
-            (schedule) =>
-              schedule.personId === dragData.personId && schedule.date === date
-          )
-          .map((schedule) => schedule.shiftId)
-      );
-      if (distinctTargetShifts.size > 1) {
-        ElMessage.warning("已移动排班；该人员当天现有多个班次，请在排班检查中确认");
-      } else {
-        ElMessage.success("已移动排班");
-      }
+      ElMessage.success("已移动排班");
       handleDragEnd();
       return;
     }
@@ -1622,8 +1619,8 @@ const handleCellDrop = async (
         if (result.conflictCount > 0) {
           ElMessage.warning(
             transferMode === "copy"
-              ? "目标班次已有这些人员的排班，未复制"
-              : "目标班次已有这些人员的排班，未移动"
+              ? "目标日期已有这些人员的排班，未复制"
+              : "目标日期已有这些人员的排班，未移动"
           );
         }
         handleDragEnd();
@@ -1634,29 +1631,10 @@ const handleCellDrop = async (
       replaceSchedules(result.updatedSchedules);
       mergeSchedules(...result.createdSchedules);
 
-      const multiShiftPeopleCount = new Set(
-        result.createdSchedules
-          .map((item) => item.personId)
-          .filter((personId) => {
-            const distinctShifts = new Set(
-              schedules.value
-                .filter(
-                  (schedule) =>
-                    schedule.personId === personId && schedule.date === date
-                )
-                .map((schedule) => schedule.shiftId)
-            );
-            return distinctShifts.size > 1;
-          })
-      ).size;
-
       const actionName = transferMode === "copy" ? "复制" : "移动";
       let msg = `${actionName}成功 ${result.createdCount} 人`;
       if (result.conflictCount > 0) {
-        msg += `，跳过 ${result.conflictCount} 人`;
-      }
-      if (multiShiftPeopleCount > 0) {
-        msg += `；其中 ${multiShiftPeopleCount} 人当天现有多个班次，请在排班检查中确认`;
+        msg += `，因目标日期已有排班，跳过 ${result.conflictCount} 人`;
         ElMessage.warning(msg);
       } else {
         ElMessage.success(msg);
@@ -1668,10 +1646,12 @@ const handleCellDrop = async (
 
     if (dragData.type === "person") {
       const existingSchedule = schedules.value.find(
-        (schedule) => schedule.personId === dragData.personId && schedule.date === date && schedule.shiftId === shiftId
+        (schedule) => schedule.personId === dragData.personId && schedule.date === date
       );
       if (existingSchedule) {
-        ElMessage.warning("该员工当天已安排此班次");
+        ElMessage.warning(
+          `${getPersonName(dragData.personId)} 在 ${date} 已安排${getShiftName(existingSchedule.shiftId)}，同一天不能重复排班`
+        );
         handleDragEnd();
         return;
       }
@@ -1707,9 +1687,6 @@ const handleCellDrop = async (
       }
     }
 
-    const existingScheduleCount = schedules.value.filter(
-      (schedule) => schedule.personId === dragData.personId && schedule.date === date
-    ).length;
     if (targetIndex >= 0) {
       const result = await scheduleService.insertScheduleIntoCell({
         personId: dragData.personId,
@@ -1730,11 +1707,7 @@ const handleCellDrop = async (
       mergeSchedules(created);
     }
 
-    if (existingScheduleCount > 0) {
-      ElMessage.warning("已添加班次；该日现在排了多个班次，请在排班检查中确认");
-    } else {
-      ElMessage.success("排班成功");
-    }
+    ElMessage.success("排班成功");
   } catch (error) {
     console.error("排班失败:", {
       error,

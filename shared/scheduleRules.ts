@@ -137,17 +137,15 @@ export function evaluateScheduleRules(
     .sort((a, b) => a.date.localeCompare(b.date) || a.ruleId.localeCompare(b.ruleId) || a.personName.localeCompare(b.personName))
 }
 
-export function isScheduleSlotAssigned(
+export function hasScheduleOnDate(
   schedules: Schedule[],
   personId: string,
   date: string,
-  shiftId: string,
   excludeScheduleId?: string
 ): boolean {
   return schedules.some((schedule) =>
     schedule.personId === personId &&
     schedule.date === date &&
-    schedule.shiftId === shiftId &&
     schedule.id !== excludeScheduleId
   )
 }

@@ -30,7 +30,7 @@ import {
   DEFAULT_COLORS,
   DEFAULT_SHIFTS,
 } from '../src/utils/constants'
-import { isScheduleSlotAssigned } from '../shared/scheduleRules'
+import { hasScheduleOnDate } from '../shared/scheduleRules'
 
 type SqlValue = string | number | Uint8Array | null
 type SqlParams = SqlValue[] | Record<string, SqlValue>
@@ -602,6 +602,8 @@ export class SQLiteAppService {
         return this.updateSchedule(String(args[0] || ''), args[1] as UpdateSchedule)
       case 'schedules.create':
         return this.createSchedule(args[0] as CreateSchedule)
+      case 'schedules.batchCreate':
+        return this.batchCreateSchedules(args[0] as CreateSchedule[])
       case 'schedules.delete':
         return this.deleteSchedule(String(args[0] || ''))
       case 'schedules.batchUpdate':
@@ -1440,7 +1442,7 @@ export class SQLiteAppService {
   createSchedule(data: CreateSchedule): Schedule {
     return this.mutate(() => {
       this.assertActiveSchedulingEntities(data.personId, data.shiftId)
-      this.assertUniqueScheduleSlot(data.personId, data.date, data.shiftId)
+      this.assertNoScheduleOnDate(data.personId, data.date)
       const schedule: Schedule = {
         id: generateId(),
         ...data,
@@ -1450,6 +1452,21 @@ export class SQLiteAppService {
       this.insertSchedule(schedule)
       return schedule
     })
+  }
+
+  batchCreateSchedules(data: CreateSchedule[]): Schedule[] {
+    return this.mutate(() => data.map((item) => {
+      this.assertActiveSchedulingEntities(item.personId, item.shiftId)
+      this.assertNoScheduleOnDate(item.personId, item.date)
+      const schedule: Schedule = {
+        id: generateId(),
+        ...item,
+        createdAt: nowIso() as unknown as Date,
+        updatedAt: nowIso() as unknown as Date,
+      }
+      this.insertSchedule(schedule)
+      return schedule
+    }))
   }
 
   private insertSchedule(schedule: Schedule) {
@@ -1475,7 +1492,7 @@ export class SQLiteAppService {
       if (!schedule) throw new Error(`排班记录不存在: ${id}`)
       const next = { ...schedule, ...data, updatedAt: nowIso() as unknown as Date }
       this.assertActiveSchedulingEntities(next.personId, next.shiftId)
-      this.assertUniqueScheduleSlot(next.personId, next.date, next.shiftId, id)
+      this.assertNoScheduleOnDate(next.personId, next.date, id)
       this.insertSchedule(next)
       return next
     })
@@ -1494,7 +1511,7 @@ export class SQLiteAppService {
       if (!schedule) throw new Error(`排班记录不存在: ${id}`)
       const next = { ...schedule, ...data, updatedAt: nowIso() as unknown as Date }
       this.assertActiveSchedulingEntities(next.personId, next.shiftId)
-      this.assertUniqueScheduleSlot(next.personId, next.date, next.shiftId, schedule.id)
+      this.assertNoScheduleOnDate(next.personId, next.date, schedule.id)
       this.insertSchedule(next)
       return next
     }))
@@ -1512,10 +1529,11 @@ export class SQLiteAppService {
     }
   }
 
-  private assertUniqueScheduleSlot(personId: string, date: string, shiftId: string, excludeScheduleId?: string): void {
+  private assertNoScheduleOnDate(personId: string, date: string, excludeScheduleId?: string): void {
     const existing = this.getSchedulesByPersonAndDate(personId, date)
-    if (isScheduleSlotAssigned(existing, personId, date, shiftId, excludeScheduleId)) {
-      throw new Error('该员工当天已安排此班次')
+    if (hasScheduleOnDate(existing, personId, date, excludeScheduleId)) {
+      const personName = this.getPersonById(personId)?.name || '该员工'
+      throw new Error(`${personName}在 ${date} 已有排班，不能重复安排`)
     }
   }
 
@@ -1528,6 +1546,7 @@ export class SQLiteAppService {
       if (existing) {
         return { outcome: 'same-shift', schedule: existing }
       }
+      this.assertNoScheduleOnDate(personId, date)
       const created: Schedule = {
         id: generateId(),
         personId,
@@ -1596,7 +1615,7 @@ export class SQLiteAppService {
     return this.mutate(() => {
       const { personId, shiftId, date, month } = params
       this.assertActiveSchedulingEntities(personId, shiftId)
-      this.assertUniqueScheduleSlot(personId, date, shiftId)
+      this.assertNoScheduleOnDate(personId, date)
       const schedule: Schedule = {
         id: generateId(),
         personId,
@@ -1616,7 +1635,7 @@ export class SQLiteAppService {
     return this.mutate(() => {
       const { personId, shiftId, date, month, targetIndex } = params
       this.assertActiveSchedulingEntities(personId, shiftId)
-      this.assertUniqueScheduleSlot(personId, date, shiftId)
+      this.assertNoScheduleOnDate(personId, date)
       const existingCell = getSchedulesForCell(this.getSchedulesByDate(date), date, shiftId)
       const now = nowIso()
       const created: Schedule = {
@@ -1669,13 +1688,7 @@ export class SQLiteAppService {
         (schedule) => schedule.personId === personId && schedule.date === sourceDate && schedule.shiftId === sourceShiftId
       )
       if (!sourceSchedule) throw new Error('排班记录不存在，请刷新后重试')
-      const existingTargetSchedule = targetDateSchedules.find(
-        (schedule) =>
-          schedule.personId === personId &&
-          schedule.shiftId === targetShiftId &&
-          schedule.id !== sourceSchedule.id
-      )
-      if (existingTargetSchedule) throw new Error('该员工当天已安排此班次')
+      this.assertNoScheduleOnDate(personId, targetDate, sourceSchedule.id)
       const targetCellSchedules = getSchedulesForCell(
         targetDateSchedules.filter((schedule) => schedule.id !== sourceSchedule.id),
         targetDate,
@@ -1735,7 +1748,6 @@ export class SQLiteAppService {
       let maxOrder = currentTargetSchedules.reduce((max, schedule) => Math.max(max, schedule.order || 0), 0)
       const targetSchedulesByPersonId = new Map<string, Schedule[]>()
       for (const schedule of targetDateSchedules) {
-        if (schedule.shiftId !== targetShiftId) continue
         const list = targetSchedulesByPersonId.get(schedule.personId) || []
         list.push(schedule)
         targetSchedulesByPersonId.set(schedule.personId, list)
@@ -2112,6 +2124,7 @@ export class SQLiteAppService {
         if (existing && existing.id !== schedule.id) {
           this.run('DELETE FROM schedules WHERE id = ?', [existing.id])
         }
+        this.assertNoScheduleOnDate(schedule.personId, schedule.date, schedule.id)
         this.insertSchedule({
           id: schedule.id,
           personId: schedule.personId,

@@ -669,6 +669,22 @@ const assignShiftToPerson = async (
 ) => {
   try {
     const existingSchedules = getSchedules(personId, date);
+    if (existingSchedules.length > 0) {
+      const existingSchedule = existingSchedules.find(
+        (schedule) => schedule.shiftId === shiftId
+      );
+      if (existingSchedule) {
+        ElMessage.info("该日期已是此班次");
+        return;
+      }
+      const existingShiftNames = existingSchedules.map((schedule) =>
+        getShiftName(schedule.shiftId)
+      );
+      ElMessage.warning(
+        `${date} 已安排${existingShiftNames.join("、")}，同一天不能重复排班`
+      );
+      return;
+    }
     const result = await scheduleService.assignShiftToPerson({
       personId,
       shiftId,
@@ -681,15 +697,11 @@ const assignShiftToPerson = async (
     if (result.schedule) {
       mergeSchedules(result.schedule);
     }
-    if (result.outcome === "created" && existingSchedules.length > 0) {
-      ElMessage.warning("已添加班次；该日现在排了多个班次，请在排班检查中确认");
-    } else {
-      ElMessage.success("排班成功");
-    }
+    ElMessage.success("排班成功");
   } catch (error: any) {
     if (error === "cancel") return;
     console.error("排班失败", error);
-    ElMessage.error("排班失败，请稍后再试");
+    ElMessage.error(error instanceof Error ? error.message : "排班失败，请稍后再试");
   }
 };
 

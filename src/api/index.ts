@@ -181,11 +181,7 @@ export const repositories = {
       return schedules.length
     },
     batchCreate: async (items: CreateData<Schedule>[]) => {
-      const results: Schedule[] = []
-      for (const item of items) {
-        results.push(await invokeApp<Schedule>('schedules.create', item))
-      }
-      return results
+      return invokeApp<Schedule[]>('schedules.batchCreate', items)
     },
     batchUpdate: (updates: { id: string; data: UpdateData<Schedule> }[]) =>
       invokeApp<Schedule[]>('schedules.batchUpdate', updates),

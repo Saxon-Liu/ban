@@ -905,10 +905,15 @@ const handleFileChange = async (event: Event) => {
     const prepared = validateImportData(configData.data);
     const importRepairs = prepared.repairs;
     const multiShiftCount = getImportMultiShiftCount(prepared.data);
-    const compatibilityNotes = [...importRepairs];
     if (multiShiftCount > 0) {
-      compatibilityNotes.push(`检测到 ${multiShiftCount} 人次同日安排了多个不同班次，导入后会保留并列入排班检查`);
+      ElMessage.error({
+        message: `配置中有 ${multiShiftCount} 人次同一天安排了多个班次，已拦截导入`,
+        duration: 5000,
+        showClose: true,
+      });
+      return;
     }
+    const compatibilityNotes = [...importRepairs];
     const compatibilityMessage = compatibilityNotes.length > 0
       ? ` 文件兼容处理：${compatibilityNotes.join("；")}。`
       : " 支持旧版 1.0 和当前 2.0 配置格式。";

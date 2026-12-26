@@ -33,6 +33,7 @@ jobs:
         env:
           APP_DEFAULT_PASSWORD: ${{ secrets.APP_DEFAULT_PASSWORD }}
           APP_RESET_CODE: ${{ secrets.APP_RESET_CODE }}
+          RELEASE_OVERWRITE: '1'
         run: npm run build:all
 
       - name: Upload workflow artifacts
