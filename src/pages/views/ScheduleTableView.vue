@@ -83,7 +83,7 @@
           height="calc(100vh - 230px)"
           :row-class-name="getScheduleRowClassName"
         >
-          <el-table-column prop="date" label="日期 / 检查" width="132" fixed>
+          <el-table-column prop="date" label="日期 / 检查" min-width="176" fixed>
             <template #default="{ row }">
               <div class="date-cell">
                 <div :class="['date', getDateCellClass(row.date, row.weekdayName)]">
@@ -2007,6 +2007,10 @@ defineExpose({
   --schedule-holiday-color: var(--el-color-primary);
   --schedule-transfer-workday-color: var(--el-color-danger);
   --schedule-weekend-color: #14b8a6;
+  --schedule-tag-height: 20px;
+  --schedule-tag-row-gap: 2px;
+  // 最多显示 3 行排班标签：20px * 3 + 2px * 2
+  --schedule-tags-max-height: 64px;
 
   height: 100%;
 
@@ -2159,13 +2163,23 @@ defineExpose({
     }
 
     :deep(.schedule-tag) {
+      --el-tag-font-size: 11px;
+      --el-icon-size: 12px;
       flex: 0 0 auto;
+      height: var(--schedule-tag-height);
+      padding: 0 6px;
+      border-radius: 3px;
       border-color: transparent;
+      line-height: 1;
       cursor: grab;
       user-select: none;
       -webkit-user-select: none;
       -webkit-user-drag: element;
       transition: transform 0.2s, opacity 0.2s;
+
+      &.is-closable {
+        padding-right: 3px;
+      }
 
       &.is-dragging {
         opacity: 0.4;
@@ -2174,6 +2188,7 @@ defineExpose({
 
       .el-tag__close {
         color: inherit;
+        margin-left: 3px;
       }
     }
 
@@ -2184,25 +2199,28 @@ defineExpose({
 
   .date-cell {
     display: flex;
-    font-size: 14px;
-    text-align: center;
-    align-items: center;
-    min-height: 28px;
-    gap: 8px;
     flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 5px;
+    min-width: 0;
+    min-height: 24px;
+    font-size: 13px;
+    text-align: left;
 
     .date-rule-counts {
-      display: flex;
-      flex: 0 0 100%;
-      justify-content: center;
-      gap: 3px;
+      display: inline-flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 2px;
+      margin-left: auto;
     }
 
     .date-rule-count {
-      padding: 1px 3px;
+      padding: 0 4px;
       border-radius: 3px;
       font-size: 10px;
-      line-height: 14px;
+      line-height: 16px;
+      white-space: nowrap;
 
       &.is-missing {
         color: var(--el-color-warning-dark-2);
@@ -2235,15 +2253,17 @@ defineExpose({
     }
 
     .holiday-chip {
-      flex: 0 0 100%;
+      flex: 0 0 auto;
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      box-sizing: border-box;
+      height: 18px;
       min-height: 18px;
-      padding: 0 5px;
-      border-radius: 4px;
-      font-size: 11px;
-      line-height: 18px;
+      padding: 0 4px;
+      border-radius: 3px;
+      font-size: 10px;
+      line-height: 16px;
       white-space: nowrap;
 
       &.public_holiday {
@@ -2261,15 +2281,18 @@ defineExpose({
   }
 
   .date {
-    font-size: 14px;
-    font-weight: 500;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     color: var(--el-text-color-primary);
+    white-space: nowrap;
   }
 
   .weekday {
     font-size: 12px;
     color: var(--el-text-color-secondary);
-    margin-top: 2px;
+    margin-top: 0;
+    white-space: nowrap;
   }
 
   .schedule-cell-spacer,
@@ -2278,23 +2301,43 @@ defineExpose({
     box-sizing: border-box;
     display: flex;
     align-items: center;
+    align-content: flex-start;
     flex-wrap: wrap;
-    gap: 4px 8px;
+    gap: var(--schedule-tag-row-gap) 4px;
   }
 
   .schedule-cell-spacer {
-    min-height: 34px;
-    padding: 5px;
+    min-height: 24px;
+    max-height: calc(var(--schedule-tags-max-height) + 4px);
+    padding: 2px 4px;
+    overflow: hidden;
     opacity: 0;
     pointer-events: none;
 
     &.has-cell-side-rail {
-      padding-right: 30px;
+      padding-right: 24px;
     }
   }
 
   .schedule-tags {
-    min-height: 24px;
+    min-height: var(--schedule-tag-height);
+    max-height: var(--schedule-tags-max-height);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--el-border-color) transparent;
+
+    &::-webkit-scrollbar {
+      width: 4px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background: var(--el-border-color);
+      border-radius: 2px;
+    }
+
+    &::-webkit-scrollbar-track {
+      background: transparent;
+    }
   }
 
   .schedule-cell-spacer-tag {
@@ -2302,32 +2345,34 @@ defineExpose({
     display: inline-flex;
     align-items: center;
     max-width: 100%;
-    height: 24px;
-    padding: 0 9px;
+    height: var(--schedule-tag-height);
+    padding: 0 6px;
     box-sizing: border-box;
     border: 1px solid transparent;
-    border-radius: 4px;
-    font-size: 12px;
-    line-height: 22px;
+    border-radius: 3px;
+    font-size: 11px;
+    line-height: 18px;
     white-space: nowrap;
 
     &::after {
       content: "";
-      flex: 0 0 14px;
-      width: 14px;
-      height: 14px;
-      margin-left: 6px;
+      flex: 0 0 12px;
+      width: 12px;
+      height: 12px;
+      margin-left: 3px;
     }
   }
 
   .schedule-cell {
     position: absolute;
     inset: 0;
-    min-height: 34px;
-    padding: 5px;
+    display: flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 2px 4px;
     box-sizing: border-box;
     border: 1px dashed #dcdfe6;
-    border-radius: 4px;
+    border-radius: 3px;
     background: color-mix(
       in srgb,
       var(--el-fill-color-light) 45%,
@@ -2343,7 +2388,7 @@ defineExpose({
       border-color 0.18s;
 
     &.has-cell-side-rail {
-      padding-right: 30px;
+      padding-right: 24px;
     }
 
     &:hover {
@@ -2423,14 +2468,14 @@ defineExpose({
       position: absolute;
       top: 2px;
       right: 2px;
-      width: 20px;
-      height: 20px;
+      width: 18px;
+      height: 18px;
       display: flex;
       align-items: center;
       justify-content: center;
       background: rgba(255, 255, 255, 0.9);
       border: 1px solid #e4e7ed;
-      border-radius: 4px;
+      border-radius: 3px;
       cursor: grab;
       user-select: none;
       -webkit-user-select: none;
@@ -2443,6 +2488,7 @@ defineExpose({
         color 0.16s;
       z-index: 10;
       color: var(--el-text-color-secondary);
+      font-size: 12px;
 
       &:hover {
         background: var(--el-color-primary-light-9);
@@ -2466,11 +2512,11 @@ defineExpose({
 
     .cell-transfer-actions {
       position: absolute;
-      inset: 3px;
+      inset: 2px;
       z-index: 20;
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 3px;
+      gap: 2px;
     }
 
     .cell-transfer-zone {
@@ -2479,10 +2525,10 @@ defineExpose({
       display: flex;
       align-items: center;
       justify-content: center;
-      border-radius: 6px;
+      border-radius: 4px;
       border: 1px solid var(--el-border-color);
       color: var(--el-text-color-primary);
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
@@ -2548,11 +2594,11 @@ defineExpose({
   }
 
   .schedule-placeholder {
-    width: 10px;
-    height: 26px;
+    width: 8px;
+    height: 20px;
     background-color: var(--el-color-primary);
-    border-radius: 4px;
-    margin: 0 4px;
+    border-radius: 3px;
+    margin: 0 3px;
     opacity: 0.5;
     display: inline-block;
     vertical-align: middle;
@@ -2644,12 +2690,16 @@ defineExpose({
       background: var(--schedule-row-hover-bg);
     }
 
+    .el-table__cell {
+      padding: 2px 0;
+    }
+
     .el-table__row .el-table__cell {
       position: relative;
     }
 
     .el-table__body .el-table__cell > .cell {
-      min-height: 34px;
+      min-height: 24px;
       overflow: visible;
     }
   }

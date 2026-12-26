@@ -117,6 +117,7 @@ function validateIndex(payload) {
 async function loadFromSources() {
   const currentYear = new Date().getFullYear();
   const failures = [];
+  let latestResult = null;
 
   for (const source of SOURCES) {
     try {
@@ -126,10 +127,16 @@ async function loadFromSources() {
       const url = source.yearUrl(year);
       const data = await fetchJson(url);
       validateHolidayPayload(data, year);
-      return { source, url, data };
+      if (!latestResult || data.year > latestResult.data.year) {
+        latestResult = { source, url, data };
+      }
     } catch (error) {
       failures.push(`${source.name}: ${error.message}`);
     }
+  }
+
+  if (latestResult) {
+    return latestResult;
   }
 
   throw new Error(failures.join("; "));
