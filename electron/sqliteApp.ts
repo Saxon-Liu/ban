@@ -31,6 +31,11 @@ import {
   DEFAULT_SHIFTS,
 } from '../src/utils/constants'
 import { hasScheduleOnDate } from '../shared/scheduleRules'
+import { isCalendarDate } from '../shared/calendarDate';
+import {
+  assertImportPayload, normalizeImportedShifts, validateImportData,
+  type ImportedConfigData, type ImportedScheduleRecord,
+} from '../src/services/configTransfer';
 
 type SqlValue = string | number | Uint8Array | null
 type SqlParams = SqlValue[] | Record<string, SqlValue>
@@ -65,38 +70,6 @@ type ExportConfigPayload = {
     extraRestConfigs: ExtraRestConfig[]
     schedules?: SerializedScheduleRecord[]
   }
-}
-
-type ImportedPersonRecord = Partial<Person> & {
-  id: string
-  name: string
-  __generatedPlaceholder?: boolean
-}
-
-type ImportedShiftRecord = Partial<Shift> & {
-  id: string
-  name: string
-  __generatedPlaceholder?: boolean
-}
-
-type ImportedExtraRestConfigRecord = Partial<ExtraRestConfig> & {
-  id: string
-  year: number
-  month: number
-}
-
-type ImportedScheduleRecord = Partial<Schedule> & {
-  id: string
-  personId: string
-  shiftId: string
-  date: string
-}
-
-type ImportedConfigData = {
-  people: ImportedPersonRecord[]
-  shifts: ImportedShiftRecord[]
-  extraRestConfigs?: ImportedExtraRestConfigRecord[]
-  schedules?: ImportedScheduleRecord[]
 }
 
 type HolidayCalendarRawDate = {
@@ -143,10 +116,6 @@ const SCHEMA_VERSION = 2
 const REGION: HolidayRegion = BUILTIN_HOLIDAY_REGION
 const REQUEST_TIMEOUT_MS = 8000
 const AUTH_EXPIRY_HOURS = 1
-const IMPORT_PLACEHOLDER_PERSON_PREFIX = '导入补全人员'
-const IMPORT_PLACEHOLDER_SHIFT_PREFIX = '导入补全班次'
-const IMPORT_PLACEHOLDER_COLOR = '#909399'
-
 const nowIso = () => new Date().toISOString()
 
 function generateId(): string {
@@ -251,17 +220,13 @@ function getDisplayName(entry: HolidayCalendarRawDate) {
   return entry.name_cn || entry.name || entry.name_en || ''
 }
 
-function isDateString(value: unknown): value is string {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
-}
-
 function assertHolidayPayload(payload: unknown): asserts payload is HolidayCalendarRawPayload {
   if (!payload || typeof payload !== 'object') {
     throw new Error('节假日数据必须是 JSON 对象')
   }
 
   const data = payload as Partial<HolidayCalendarRawPayload>
-  if (typeof data.year !== 'number') {
+  if (typeof data.year !== 'number' || !Number.isInteger(data.year)) {
     throw new Error('节假日数据缺少有效年份')
   }
   if (data.region !== REGION) {
@@ -275,7 +240,7 @@ function assertHolidayPayload(payload: unknown): asserts payload is HolidayCalen
     if (!entry || typeof entry !== 'object') {
       throw new Error(`第 ${index + 1} 条节假日数据格式无效`)
     }
-    if (!isDateString(entry.date)) {
+    if (!isCalendarDate(entry.date) || Number(entry.date.slice(0, 4)) !== data.year) {
       throw new Error(`第 ${index + 1} 条节假日日期格式无效`)
     }
     if (!['public_holiday', 'transfer_workday'].includes(entry.type)) {
@@ -351,119 +316,12 @@ function verifySecretHash(secret: string, expectedHash: string): boolean {
   return crypto.timingSafeEqual(actualBuf, expectedBuf)
 }
 
-function createImportedPlaceholderPerson(id: string, index: number): ImportedPersonRecord {
-  const timestamp = nowIso()
-  return {
-    id,
-    name: `${IMPORT_PLACEHOLDER_PERSON_PREFIX}${index}`,
-    color: IMPORT_PLACEHOLDER_COLOR,
-    baseRestDays: 0,
-    order: Number.MAX_SAFE_INTEGER - index,
-    archivedAt: timestamp as unknown as Date,
-    createdAt: timestamp as unknown as Date,
-    updatedAt: timestamp as unknown as Date,
-    __generatedPlaceholder: true,
-  }
-}
-
-function createImportedPlaceholderShift(id: string, index: number): ImportedShiftRecord {
-  const timestamp = nowIso()
-  return {
-    id,
-    name: `${IMPORT_PLACEHOLDER_SHIFT_PREFIX}${index}`,
-    color: IMPORT_PLACEHOLDER_COLOR,
-    isRest: false,
-    order: Number.MAX_SAFE_INTEGER - index,
-    archivedAt: timestamp as unknown as Date,
-    createdAt: timestamp as unknown as Date,
-    updatedAt: timestamp as unknown as Date,
-    __generatedPlaceholder: true,
-  }
-}
-
-function isGeneratedPlaceholderPerson(person: ImportedPersonRecord): boolean {
-  return person.__generatedPlaceholder === true
-}
-
-function prepareImportData(data: ImportedConfigData): ImportedConfigData {
-  const normalizedPeople = [...data.people]
-  const normalizedShifts = [...data.shifts]
-  const normalizedSchedules = [...(data.schedules || [])]
-
-  const personIds = new Set(normalizedPeople.map((person) => person.id).filter(Boolean))
-  const shiftIds = new Set(normalizedShifts.map((shift) => shift.id).filter(Boolean))
-  const missingPersonIds: string[] = []
-  const missingShiftIds: string[] = []
-
-  for (const schedule of normalizedSchedules) {
-    if (schedule.personId && !personIds.has(schedule.personId)) {
-      personIds.add(schedule.personId)
-      missingPersonIds.push(schedule.personId)
-    }
-    if (schedule.shiftId && !shiftIds.has(schedule.shiftId)) {
-      shiftIds.add(schedule.shiftId)
-      missingShiftIds.push(schedule.shiftId)
-    }
-  }
-
-  missingPersonIds.forEach((id, index) => {
-    normalizedPeople.push(createImportedPlaceholderPerson(id, index + 1))
-  })
-  missingShiftIds.forEach((id, index) => {
-    normalizedShifts.push(createImportedPlaceholderShift(id, index + 1))
-  })
-
-  return {
-    people: normalizedPeople,
-    shifts: normalizedShifts,
-    extraRestConfigs: [...(data.extraRestConfigs || [])],
-    schedules: data.schedules ? normalizedSchedules : undefined,
-  }
-}
-
 function getEntryId(region: HolidayRegion, date: string, source: HolidaySource) {
   return `${region}:${date}:${source}`
 }
 
 function getSyncStateId(region: HolidayRegion, year: number) {
   return `${region}:${year}`
-}
-
-function normalizeImportedShifts(shifts: ImportedShiftRecord[] = []) {
-  const defaultRestShift = DEFAULT_SHIFTS.find((shift) => shift.isRest)
-  const dedupMap = new Map<string, Shift>()
-  const shiftIdMap = new Map<string, string>()
-
-  for (const shift of shifts) {
-    const normalized: Shift = {
-      id: shift.id,
-      name: shift.name,
-      color: shift.color || '#409EFF',
-      isRest: Boolean(shift.isRest),
-      order: typeof shift.order === 'number' ? shift.order : undefined,
-      archivedAt: toNullableIso(shift.archivedAt) as unknown as Date | null,
-      createdAt: parseTimestamp(shift.createdAt) as unknown as Date,
-      updatedAt: parseTimestamp(shift.updatedAt) as unknown as Date,
-    }
-
-    if (shift.isRest && defaultRestShift) {
-      shiftIdMap.set(shift.id, defaultRestShift.id)
-      normalized.id = defaultRestShift.id
-      normalized.name = shift.name || defaultRestShift.name
-      normalized.color = shift.color || defaultRestShift.color
-      normalized.isRest = true
-    } else {
-      shiftIdMap.set(shift.id, shift.id)
-    }
-
-    const previous = dedupMap.get(normalized.id)
-    dedupMap.set(normalized.id, previous ? { ...previous, ...normalized } : normalized)
-  }
-
-  return {
-    shifts: Array.from(dedupMap.values()),
-    shiftIdMap,
-  }
 }
 
 async function loadSqlJs() {
@@ -485,14 +343,18 @@ async function loadSqlJs() {
 
 export class SQLiteAppService {
   private db: Database
-  private dbFile: string
+  private savedBytes: Uint8Array;
   private builtinEnsured = false
   private session: { token: string; expiry: number; credentialVersion: number } | null = null
 
-  private constructor(db: Database, dbFile: string) {
-    this.db = db
-    this.dbFile = dbFile
-    this.migrate()
+  private constructor(
+    private readonly sql: SqlJsStatic,
+    private readonly dbFile: string,
+    bytes?: Uint8Array,
+  ) {
+    this.db = new sql.Database(bytes);
+    this.migrate();
+    this.savedBytes = this.save();
   }
 
   static async create(userDataPath: string): Promise<SQLiteAppService> {
@@ -501,9 +363,7 @@ export class SQLiteAppService {
     const dbFile = path.join(dataDir, DB_FILE_NAME)
     const SQL = await loadSqlJs()
     const bytes = fs.existsSync(dbFile) ? await fsp.readFile(dbFile) : undefined
-    const db = bytes ? new SQL.Database(bytes) : new SQL.Database()
-    const service = new SQLiteAppService(db, dbFile)
-    service.save()
+    const service = new SQLiteAppService(SQL, dbFile, bytes);
     await service.initializeSystem()
     return service
   }
@@ -808,8 +668,10 @@ export class SQLiteAppService {
   private save() {
     const tmpFile = `${this.dbFile}.tmp`
     try {
-      fs.writeFileSync(tmpFile, Buffer.from(this.db.export()))
-      fs.renameSync(tmpFile, this.dbFile)
+      const bytes = this.db.export();
+      fs.writeFileSync(tmpFile, bytes);
+      fs.renameSync(tmpFile, this.dbFile);
+      return bytes;
     } catch (error) {
       try {
         if (fs.existsSync(tmpFile)) {
@@ -851,17 +713,25 @@ export class SQLiteAppService {
   }
 
   private mutate<T>(fn: () => T): T {
+    const previousSession = this.session;
+    const previousBuiltinEnsured = this.builtinEnsured;
     this.db.run('BEGIN')
     let committed = false
     try {
       const result = fn()
       this.db.run('COMMIT')
       committed = true
-      this.save()
+      this.savedBytes = this.save();
       return result
     } catch (error) {
-      if (!committed) {
-        this.db.run('ROLLBACK')
+      this.session = previousSession;
+      this.builtinEnsured = previousBuiltinEnsured;
+      if (committed) {
+        // sql.js 已提交到内存，文件替换失败时从上次成功写入的快照恢复。
+        this.db.close();
+        this.db = new this.sql.Database(this.savedBytes);
+      } else {
+        this.db.run('ROLLBACK');
       }
       throw error
     }
@@ -1239,7 +1109,7 @@ export class SQLiteAppService {
   }
 
   isPersonNameExists(name: string, excludeId?: string): boolean {
-    const rows = this.all<AnyRecord>('SELECT * FROM people WHERE name = ? AND archived_at IS NULL', [name])
+    const rows = this.all<AnyRecord>('SELECT id FROM people WHERE TRIM(name) = ? AND archived_at IS NULL', [name.trim()]);
     return excludeId ? rows.some((row) => String(row.id) !== excludeId) : rows.length > 0
   }
 
@@ -1331,7 +1201,7 @@ export class SQLiteAppService {
   }
 
   isShiftNameExists(name: string, excludeId?: string): boolean {
-    const rows = this.all<AnyRecord>('SELECT * FROM shifts WHERE name = ? AND archived_at IS NULL', [name])
+    const rows = this.all<AnyRecord>('SELECT id FROM shifts WHERE TRIM(name) = ? AND archived_at IS NULL', [name.trim()]);
     return excludeId ? rows.some((row) => String(row.id) !== excludeId) : rows.length > 0
   }
 
@@ -1446,6 +1316,7 @@ export class SQLiteAppService {
       const schedule: Schedule = {
         id: generateId(),
         ...data,
+        order: data.order ?? 0,
         createdAt: nowIso() as unknown as Date,
         updatedAt: nowIso() as unknown as Date,
       }
@@ -1461,6 +1332,7 @@ export class SQLiteAppService {
       const schedule: Schedule = {
         id: generateId(),
         ...item,
+        order: item.order ?? 0,
         createdAt: nowIso() as unknown as Date,
         updatedAt: nowIso() as unknown as Date,
       }
@@ -1815,13 +1687,6 @@ export class SQLiteAppService {
     ).map((row) => this.toHolidayEntry(row))
   }
 
-  private getHolidayEntriesByYearAndSource(region: HolidayRegion, year: number, source: HolidaySource): HolidayCalendarEntry[] {
-    return this.all<AnyRecord>(
-      'SELECT * FROM holiday_calendar_entries WHERE region = ? AND year = ? AND source = ?',
-      [region, year, source]
-    ).map((row) => this.toHolidayEntry(row))
-  }
-
   private replaceHolidayEntriesForYearAndSource(region: HolidayRegion, year: number, source: HolidaySource, entries: Omit<HolidayCalendarEntry, 'id' | 'createdAt' | 'updatedAt'>[]): HolidayCalendarEntry[] {
     const timestamp = nowIso()
     this.run(
@@ -2053,7 +1918,8 @@ export class SQLiteAppService {
   }
 
   importConfiguration(rawData: ImportedConfigData, options: ImportOptions): void {
-    const data = prepareImportData(rawData)
+    assertImportPayload({ data: rawData });
+    const { data } = validateImportData(rawData);
     this.mutate(() => {
       if (options.replaceAllBeforeImport) {
         this.run('DELETE FROM schedules')
@@ -2068,7 +1934,7 @@ export class SQLiteAppService {
       for (const person of data.people) {
         if (!person.id || !person.name) continue
         const isArchived = Boolean(person.archivedAt)
-        if (isArchived && !options.importArchivedPeople && !isGeneratedPlaceholderPerson(person)) continue
+        if (isArchived && !options.importArchivedPeople && !person.__generatedPlaceholder) continue;
         const nextPerson: Person = {
           id: person.id,
           name: person.name,

@@ -947,7 +947,7 @@ const handleFileChange = async (event: Event) => {
           instance.confirmButtonLoading = true;
           instance.confirmButtonText = "导入中...";
           try {
-            await importConfiguration(configData.data, {
+            await importConfiguration(prepared.data, {
               importArchivedPeople: importArchivedPeople.value,
               replaceAllBeforeImport: replaceAllBeforeImport.value,
             });
@@ -963,8 +963,8 @@ const handleFileChange = async (event: Event) => {
         },
       },
     );
-  } catch (error: unknown) {
-    const actualError = importError ?? error;
+    if (importError) throw importError;
+  } catch (actualError: unknown) {
     if (actualError !== "cancel") {
       console.error("导入配置失败:", actualError);
       const errorMsg =

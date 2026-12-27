@@ -1,5 +1,6 @@
-import type { ExtraRestConfig, Person, Schedule, Shift } from '@/types'
-import { DEFAULT_SHIFTS } from '@/utils'
+import type { ExtraRestConfig, Person, Schedule, Shift } from '../types';
+import { DEFAULT_SHIFTS } from '../utils/constants';
+import { isCalendarDate } from '../../shared/calendarDate';
 
 export interface SerializedScheduleRecord extends Omit<Schedule, 'createdAt' | 'updatedAt'> {
   createdAt: string
@@ -37,7 +38,7 @@ interface ImportedExtraRestConfigRecord extends Partial<ExtraRestConfig> {
   month: number
 }
 
-interface ImportedScheduleRecord extends Partial<Schedule> {
+export interface ImportedScheduleRecord extends Partial<Schedule> {
   id: string
   personId: string
   shiftId: string
@@ -60,8 +61,6 @@ const IMPORT_PLACEHOLDER_PERSON_PREFIX = '导入补全人员'
 const IMPORT_PLACEHOLDER_SHIFT_PREFIX = '导入补全班次'
 const IMPORT_PLACEHOLDER_COLOR = '#909399'
 const COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/
-const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/
-const MONTH_REGEX = /^\d{4}-\d{2}$/
 const MAX_FILE_SIZE = 10 * 1024 * 1024
 
 function parseTimestamp(value: unknown): Date {
@@ -237,7 +236,8 @@ export function assertImportPayload(payload: unknown): asserts payload is { data
   }
 
   const data = payload.data as Partial<ImportedConfigData>
-  if (!Array.isArray(data.people) || !Array.isArray(data.shifts)) {
+  const lists = [data.people, data.shifts, data.schedules ?? [], data.extraRestConfigs ?? []];
+  if (lists.some(list => !Array.isArray(list) || list.some(item => !item || typeof item !== 'object' || Array.isArray(item)))) {
     throw new Error('无效的配置文件格式')
   }
 }
@@ -316,6 +316,10 @@ export function validateImportData(data: ImportedConfigData): ImportPreparationR
   })
 
   ;(normalizedData.extraRestConfigs || []).forEach((config, index) => {
+    const days = config.extraRestDays ?? 0;
+    if (!Number.isInteger(days) || days < 0 || days > 31) {
+      errors.push({ category: '额外休息配置', index: index + 1, field: 'extraRestDays', message: '额外休息天数必须为 0-31 的整数' });
+    }
     if (typeof config.year !== 'number' || !Number.isInteger(config.year) || config.year < 2000) {
       errors.push({ category: '额外休息配置', index: index + 1, field: 'year', message: `年份无效（当前${config.year}，需 ≥ 2000）` })
     }
@@ -338,10 +342,9 @@ export function validateImportData(data: ImportedConfigData): ImportPreparationR
     if (!schedule.shiftId || typeof schedule.shiftId !== 'string') {
       errors.push({ category: '排班', index: index + 1, field: 'shiftId', message: 'shiftId 不能为空' })
     }
-    if (!schedule.date || typeof schedule.date !== 'string' || !DATE_REGEX.test(schedule.date)) {
+    if (!isCalendarDate(schedule.date)) {
       errors.push({ category: '排班', index: index + 1, field: 'date', message: `日期格式无效:"${schedule.date}"（应为 YYYY-MM-DD）` })
-    }
-    if (schedule.month && !MONTH_REGEX.test(schedule.month)) {
+    } else if (schedule.month && schedule.month !== schedule.date.slice(0, 7)) {
       errors.push({ category: '排班', index: index + 1, field: 'month', message: `月份格式无效:"${schedule.month}"（应为 YYYY-MM）` })
     }
     if (schedule.personId && !seenPersonIds.has(schedule.personId)) {
