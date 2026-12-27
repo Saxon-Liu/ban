@@ -1,3 +1,4 @@
+import { toRaw } from 'vue';
 import type {
   ExtraRestConfig,
   HolidayRegion,
@@ -71,8 +72,18 @@ function getElectronAPI() {
   return api
 }
 
+// IPC 无法克隆 Vue 代理。普通参数对象里也可能嵌套响应式数组（例如整格拖拽）。
+function toIpcArgument(value: unknown): unknown {
+  const raw = toRaw(value);
+  if (Array.isArray(raw)) return raw.map(toIpcArgument);
+  if (raw && typeof raw === 'object' && Object.getPrototypeOf(raw) === Object.prototype) {
+    return Object.fromEntries(Object.entries(raw).map(([key, item]) => [key, toIpcArgument(item)]));
+  }
+  return raw;
+}
+
 export function invokeApp<T>(action: string, ...args: unknown[]): Promise<T> {
-  return getElectronAPI().invokeAppAction<T>(action, ...args)
+  return getElectronAPI().invokeAppAction<T>(action, ...args.map(toIpcArgument));
 }
 
 export const repositories = {

@@ -135,9 +135,8 @@ const shiftRules = {
   name: [
     { required: true, message: "请输入班次名称", trigger: "blur" },
     {
-      min: 1,
-      max: 10,
-      message: "班次名称长度不能超过10个字符",
+      max: 20,
+      message: '班次名称长度不能超过20个字符',
       trigger: "blur",
     },
   ],
@@ -311,28 +310,24 @@ const handleSubmit = async () => {
   if (submittingShift.value) return;
   submittingShift.value = true;
   try {
-    await shiftFormRef.value.validate();
+    shiftForm.name = shiftForm.name.trim();
+    if (!await shiftFormRef.value.validate().catch(() => false)) return;
 
-    // 检查班次名称是否已存在
-    const isNameExists = await repositories.shifts.isNameExists(
-      shiftForm.name,
-      editingShift.value?.id
-    );
-
-    if (isNameExists) {
+    const data = { ...shiftForm };
+    const current = editingShift.value;
+    if (data.name !== current?.name.trim() && await repositories.shifts.isNameExists(data.name, current?.id)) {
       ElMessage.error("班次名称已存在");
       return;
     }
 
-    if (editingShift.value) {
+    if (current) {
       // 编辑模式
-      await repositories.shifts.update(editingShift.value.id, shiftForm);
+      await repositories.shifts.update(current.id, data);
       ElMessage.success("编辑成功");
     } else {
       // 新增模式
       await repositories.shifts.create({
-        name: shiftForm.name,
-        color: shiftForm.color,
+        ...data,
         isRest: false,
       });
       ElMessage.success("新增成功");
@@ -363,7 +358,7 @@ watch(showAddDialog, (newVal) => {
     editingShift.value = null;
     shiftForm.name = "";
     shiftForm.color = "#FF6B6B";
-    shiftFormRef.value?.resetFields();
+    shiftFormRef.value?.clearValidate();
   }
 });
 

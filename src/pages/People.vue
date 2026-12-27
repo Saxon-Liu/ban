@@ -235,16 +235,16 @@ const personForm = reactive({
 const personRules = {
   name: [
     { required: true, message: "请输入姓名", trigger: "blur" },
-    { min: 1, max: 10, message: "姓名长度不能超过10个字符", trigger: "blur" },
+    { max: 20, message: '姓名长度不能超过20个字符', trigger: 'blur' },
   ],
   color: [{ required: true, message: "请选择颜色", trigger: "change" }],
   baseRestDays: [
     { required: true, message: "请输入基础月休天数", trigger: "change" },
     {
-      type: "number",
+      type: 'integer',
       min: 0,
       max: 31,
-      message: "基础月休天数必须在0-31之间",
+      message: '基础月休天数必须为0-31的整数',
       trigger: "change",
     },
   ],
@@ -281,6 +281,8 @@ const loadPeople = async () => {
     loading.value = false;
   }
 };
+
+defineExpose({ loadPeople });
 
 /**
  * 随机选择颜色
@@ -386,25 +388,24 @@ const handleSubmit = async () => {
   if (submittingPerson.value) return;
   submittingPerson.value = true;
   try {
-    await personFormRef.value.validate();
+    personForm.name = personForm.name.trim();
+    if (!await personFormRef.value.validate().catch(() => false)) return;
 
-    const isNameExists = await repositories.people.isNameExists(
-      personForm.name,
-      editingPerson.value?.id
-    );
-
-    if (isNameExists) {
+    const data = { ...personForm };
+    const current = editingPerson.value;
+    // 导入允许同名人员，保留原名时仍可编辑颜色和月休。
+    if (data.name !== current?.name.trim() && await repositories.people.isNameExists(data.name, current?.id)) {
       ElMessage.error("人员姓名已存在");
       return;
     }
 
-    if (editingPerson.value) {
+    if (current) {
       // 编辑模式
-      await repositories.people.update(editingPerson.value.id, personForm);
+      await repositories.people.update(current.id, data);
       ElMessage.success("编辑成功");
     } else {
       // 新增模式
-      await repositories.people.create(personForm);
+      await repositories.people.create(data);
       ElMessage.success("新增成功");
     }
 
@@ -425,7 +426,7 @@ watch(showAddDialog, (newVal) => {
     personForm.name = "";
     personForm.color = "#FF6B6B";
     personForm.baseRestDays = 8;
-    personFormRef.value?.resetFields();
+    personFormRef.value?.clearValidate();
   }
 });
 
@@ -564,19 +565,12 @@ const handleImportFileChange = async (e: Event) => {
     }
     const rows = sheet.getRows(2, sheet.rowCount - 1) || [];
     const duplicateExistingNames = new Set<string>();
-    const duplicateInFileNames = new Set<string>();
-    const fileNameSet = new Set<string>();
     for (const r of rows) {
       const vals = (r.values as any[]) || [];
       const name = String(vals[nameIdx] || "").trim();
       if (!name) continue;
       if (existingNameSet.has(name)) {
         duplicateExistingNames.add(name);
-      }
-      if (fileNameSet.has(name)) {
-        duplicateInFileNames.add(name);
-      } else {
-        fileNameSet.add(name);
       }
     }
 
@@ -596,6 +590,8 @@ const handleImportFileChange = async (e: Event) => {
       } catch (error) {
         if (error === "cancel") {
           skipExistingDuplicates = true;
+        } else if (error === 'close') {
+          return;
         } else {
           throw error;
         }
@@ -605,6 +601,7 @@ const handleImportFileChange = async (e: Event) => {
     let created = 0;
     let skippedExisting = 0;
     let skippedInFile = 0;
+    let failed = 0;
     const importedNameSet = new Set<string>();
     for (const r of rows) {
       const vals = (r.values as any[]) || [];
@@ -635,6 +632,7 @@ const handleImportFileChange = async (e: Event) => {
         importedNameSet.add(name);
         created++;
       } catch (err: any) {
+        failed++;
         console.error("[people-import-create-error]", {
           time: new Date().toISOString(),
           params: { name, color, baseRestDays },
@@ -643,9 +641,12 @@ const handleImportFileChange = async (e: Event) => {
         });
       }
     }
-    ElMessage.success(
-      `导入完成：新增 ${created} 条，跳过现有重名 ${skippedExisting} 条，跳过文件内重复 ${skippedInFile} 条`
-    );
+    const summary = `导入完成：新增 ${created} 条，跳过现有重名 ${skippedExisting} 条，跳过文件内重复 ${skippedInFile} 条`;
+    if (failed) {
+      ElMessage.warning(summary + '，写入失败 ' + failed + ' 条');
+    } else {
+      ElMessage.success(summary);
+    }
     await loadPeople();
   } catch (error: any) {
     console.error("[people-import-error]", {
