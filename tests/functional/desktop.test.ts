@@ -1,0 +1,243 @@
+import { mkdtemp, mkdir, rm, rmdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import { build, createServer, type ViteDevServer } from 'vite';
+import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
+
+let workspace: string;
+let server: ViteDevServer;
+let desktop: ElectronApplication;
+let page: Page;
+
+beforeAll(async () => {
+  await mkdir('.vite', { recursive: true });
+  workspace = await mkdtemp(resolve('.vite/desktop-'));
+  // 独立编译主进程和 preload，首次启动使用测试密码和空数据库。
+  await build({
+    configFile: false,
+    logLevel: 'error',
+    build: {
+      ssr: true,
+      outDir: workspace,
+      rollupOptions: {
+        input: { main: 'electron/main.ts', preload: 'electron/preload.ts' },
+        external: ['electron', 'sql.js'],
+        output: { format: 'cjs', entryFileNames: '[name].js' },
+      },
+    },
+  });
+  server = await createServer({
+    mode: 'development',
+    logLevel: 'error',
+    optimizeDeps: { include: ['exceljs'] },
+    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+  });
+  await server.listen();
+  const profile = resolve(workspace, 'profile');
+  desktop = await _electron.launch({
+    args: ['--user-data-dir=' + profile, resolve(workspace, 'main.js')],
+    env: { ...process.env, VITE_DEV_SERVER_URL: server.resolvedUrls!.local[0], ELECTRON_OPEN_DEVTOOLS: '0' },
+  });
+  expect(await desktop.evaluate(({ app }) => app.getPath('userData'))).toBe(profile);
+  page = await desktop.firstWindow();
+  page.setDefaultTimeout(12000);
+  await page.getByPlaceholder('请创建登录密码').fill('Test-only-1234');
+  await page.getByPlaceholder('请再次输入登录密码').fill('Test-only-1234');
+  await page.getByRole('button', { name: '创建并进入' }).click();
+  await page.locator('.aside-expand-btn').click();
+  await page.getByText('基础配置', { exact: true }).click();
+  await page.getByText('新增人员', { exact: true }).waitFor();
+}, 60000);
+
+beforeEach(async () => {
+  await page.evaluate(() => window.electronAPI!.invokeAppAction('config.import',
+    { people: [], shifts: [] }, { replaceAllBeforeImport: true, importArchivedPeople: true },
+  ));
+  await page.goto(server.resolvedUrls!.local[0] + '#/dashboard');
+}, 15000);
+
+afterAll(async () => {
+  await desktop?.close();
+  await server?.close();
+  if (workspace) await rm(workspace, { recursive: true, force: true, maxRetries: 4 });
+}, 20000);
+
+test('编辑人员姓名和月休，刷新后保留修改', async () => {
+  await page.evaluate(() => window.electronAPI!.invokeAppAction('people.create', {
+    name: '测试甲', color: '#123456', baseRestDays: 8,
+  }));
+  await page.reload();
+  const dialog = page.getByRole('dialog');
+  const table = page.locator('#people-table');
+  await table.getByRole('row').filter({ hasText: '测试甲' }).getByText('编辑').click();
+  await dialog.getByPlaceholder('请输入姓名').fill('测试乙');
+  await dialog.getByRole('spinbutton').fill('0');
+  await dialog.getByText('确定').click();
+  await table.getByText('测试乙').waitFor();
+  await page.reload();
+  await table.getByText('测试乙').waitFor();
+  expect(await table.getByRole('row').filter({ hasText: '测试乙' }).innerText()).toContain('已休满');
+  expect(await table.getByText('测试甲').count()).toBe(0);
+}, 30000);
+
+test('编辑后新增人员使用空白表单', async () => {
+  await page.evaluate(() => window.electronAPI!.invokeAppAction('people.create', {
+    name: '已有人员', color: '#abcdef', baseRestDays: 3,
+  }));
+  await page.reload();
+  const table = page.locator('#people-table');
+  const dialog = page.getByRole('dialog');
+  await table.getByRole('row').filter({ hasText: '已有人员' }).getByText('编辑').click();
+  await dialog.getByText('取消').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '新增人员' }).click();
+  const name = dialog.getByPlaceholder('请输入姓名');
+  expect(await name.inputValue()).toBe('');
+  expect(await dialog.getByRole('spinbutton').inputValue()).toBe('8');
+  await name.fill('    ');
+  await dialog.getByText('确定').click();
+  await dialog.getByText('请输入姓名').waitFor();
+  expect(await page.getByText('保存失败').count()).toBe(0);
+  await name.fill(' 已有人员 ');
+  await dialog.getByText('确定').click();
+  await page.getByText('人员姓名已存在').waitFor();
+  await name.fill(' 测试丙 ');
+  await dialog.getByText('确定').click();
+  await table.getByText('测试丙').waitFor();
+}, 30000);
+
+test('导入的长姓名重名人员可分别修改月休', async () => {
+  const { Workbook } = await import('exceljs');
+  const name = '测试同名人员名字超过十个字';
+  await page.evaluate((name) => window.electronAPI!.invokeAppAction('people.create', {
+    name, color: '#abcdef', baseRestDays: 1,
+  }), name);
+  await page.reload();
+  const rows = page.locator('#people-table').getByRole('row').filter({ hasText: '测试同名人员' });
+  await rows.first().waitFor();
+  const book = new Workbook();
+  const sheet = book.addWorksheet('人员列表');
+  sheet.addRow(['姓名', '颜色', '基础月休天数']);
+  sheet.addRow([name, '#123456', 2]);
+  sheet.addRow([name, '#123456', 4]);
+  await page.locator('.people-page input[type=file]').setInputFiles({
+    name: '人员.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from(await book.xlsx.writeBuffer()),
+  });
+  await page.getByRole('button', { name: '继续导入重名' }).click();
+  await page.getByText(/新增 1 条.*文件内重复 1 条/).waitFor();
+  await expect.poll(() => rows.allInnerTexts()).toEqual([
+    expect.stringContaining('剩余休息1天'), expect.stringContaining('剩余休息2天'),
+  ]);
+  await rows.first().getByText('编辑').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('spinbutton').fill('31');
+  await dialog.getByText('确定').click();
+  await rows.first().getByText('剩余休息31天').waitFor();
+  expect(await rows.nth(1).innerText()).toContain('剩余休息2天');
+}, 30000);
+
+test('真实写入失败时保留输入，恢复磁盘后可在原对话框重试', async () => {
+  await page.reload();
+  await page.getByRole('button', { name: '新增人员' }).click();
+  const dialog = page.getByRole('dialog');
+  const name = dialog.getByPlaceholder('请输入姓名');
+  await name.fill('待重试');
+  const blocked = resolve(workspace, 'profile/data/ban.sqlite.tmp');
+  await mkdir(blocked);
+  try {
+    await dialog.getByText('确定').click();
+    await page.getByText('保存失败').waitFor();
+    expect(await name.inputValue()).toBe('待重试');
+  } finally {
+    await rmdir(blocked);
+  }
+  await dialog.getByText('确定').click();
+  await page.locator('#people-table').getByText('待重试').waitFor();
+}, 30000);
+
+test('编辑额外休息天数后，人员列表同步显示最新的剩余月休', async () => {
+  const currentMonth = await page.evaluate(async () => {
+    await window.electronAPI!.invokeAppAction('people.create', {
+      name: '测试补休', color: '#abcdef', baseRestDays: 8,
+    });
+    return new Date().getMonth() + 1;
+  });
+  await page.reload();
+  const row = page.locator('#people-table').getByRole('row').filter({ hasText: '测试补休' });
+  await row.getByText('剩余休息8天').waitFor();
+  await page.getByRole('tab', { name: '补休管理' }).click();
+  const days = page.locator('.extra-rest-page').getByRole('spinbutton').nth(currentMonth - 1);
+  await days.fill('2');
+  await days.press('Tab');
+  await page.getByText(currentMonth + '月配置已更新').waitFor();
+  await page.getByRole('tab', { name: '人员管理' }).click();
+  await row.getByText('剩余休息10天').waitFor();
+}, 30000);
+
+test('班次新增、改名与重复校验', async () => {
+  await page.reload();
+  await page.getByRole('tab', { name: '班次管理' }).click();
+  await page.getByText('新增班次', { exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const name = dialog.getByPlaceholder('请输入班次名称');
+  await name.fill('夜班');
+  await dialog.getByText('确定').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const table = page.locator('#shifts-table');
+  await table.getByRole('row').filter({ hasText: '夜班' }).getByText('编辑').click();
+  await name.fill(' 早班 ');
+  await dialog.getByText('确定').click();
+  await page.getByText('班次名称已存在').waitFor();
+  await name.fill('晚班');
+  await dialog.getByText('确定').click();
+  await table.getByText('晚班').waitFor();
+  expect(await table.getByText('夜班').count()).toBe(0);
+}, 30000);
+
+test('配置合并与本地排班冲突时显示原因，原人员和排班仍可读取', async () => {
+  const backup = await page.evaluate(async () => {
+    const api = window.electronAPI!;
+    const person = await api.invokeAppAction<{ id: string }>('people.create', {
+      name: '配置测试', color: '#abcdef', baseRestDays: 8,
+    });
+    await api.invokeAppAction('schedule.assignShift', {
+      personId: person.id, shiftId: 'shift-default-morning', date: '2028-02-29',
+    });
+    return {
+      data: {
+        people: [{ id: person.id, name: '错误修改' }],
+        shifts: [{ id: 'shift-default-rest', name: '休', isRest: true }],
+        schedules: [{ id: 'conflict', personId: person.id, shiftId: 'shift-default-rest', date: '2028-02-29' }],
+      },
+    };
+  });
+  await page.reload();
+  await page.getByRole('tab', { name: '配置管理' }).click();
+  await page.locator('.config-management-page input[type=file]').first().setInputFiles({
+    name: '冲突.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  await page.locator('.el-message-box').getByText('确定').click();
+  await page.getByText(/导入配置失败.*不能重复安排/).waitFor();
+  const data = await page.evaluate(async () => {
+    const api = window.electronAPI!;
+    return [await api.invokeAppAction('people.getAll'), await api.invokeAppAction('schedules.getAll')];
+  });
+  expect(data).toMatchObject([[{ name: '配置测试' }], [{ shiftId: 'shift-default-morning' }]]);
+}, 30000);
+
+test('在排班表拖入人员，再将整格排班拖到次日', async () => {
+  await page.evaluate(() => window.electronAPI!.invokeAppAction('people.create', {
+    name: '测试拖拽', color: '#abcdef', baseRestDays: 8,
+  }));
+  await page.getByRole('menuitem', { name: '排班管理' }).click();
+  const person = page.locator('.person-tag').filter({ hasText: '测试拖拽' });
+  const cells = page.locator('.el-table__row .schedule-cell[data-date][data-shift-id="shift-default-morning"]');
+  await person.dragTo(cells.first());
+  await cells.first().locator('.schedule-tag').getByText('测试拖拽').waitFor();
+  await cells.first().locator('.cell-handle').dragTo(cells.nth(1));
+  await cells.nth(1).locator('.schedule-tag').getByText('测试拖拽').waitFor();
+  await page.reload();
+  await cells.nth(1).locator('.schedule-tag').getByText('测试拖拽').waitFor();
+  expect(await cells.first().locator('.schedule-tag').count()).toBe(0);
+}, 45000);

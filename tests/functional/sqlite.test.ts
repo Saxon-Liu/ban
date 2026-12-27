@@ -1,0 +1,288 @@
+import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import initSqlJs from 'sql.js';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { SQLiteAppService } from '../../electron/sqliteApp';
+import {
+  exportConfiguration, holidayService, importConfiguration, repositories, scheduleService, settingsService,
+} from '@/api';
+import { BUILTIN_HOLIDAY_PAYLOAD } from '@/data/builtinHolidays';
+import { assertImportPayload, validateImportData } from '@/services/configTransfer';
+import { excelExportService } from '@/services/excelExport';
+import { getDateString } from '@/utils/common';
+import { clearAuthSession, createInitialPassword, isAuthSessionValid, loginWithSecret, refreshAuthSessionExpiry } from '@/utils/auth';
+
+const { people, shifts, schedules, extraRestConfigs } = repositories;
+const person = { name: '陈一', color: '#123456', baseRestDays: 8 };
+const month = '2028-02';
+const day = { month, date: '2028-02-28', shiftId: 'shift-default-morning' };
+const rest = 'shift-default-rest';
+let directory: string;
+let dbFile: string;
+let app: SQLiteAppService;
+
+async function reopen() {
+  app = await SQLiteAppService.create(directory);
+}
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'ban-test-'));
+  dbFile = join(directory, 'data', 'ban.sqlite');
+  await reopen();
+  vi.stubGlobal('window', {
+    electronAPI: {
+      isElectron: true,
+      invokeAppAction: async (action: string, ...args: unknown[]) =>
+        structuredClone(await app.invoke(action, structuredClone(args))),
+    },
+  });
+});
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  await rm(directory, { recursive: true, force: true });
+});
+
+test('首次创建密码、退出并重启后可正常登录', async () => {
+  const password = crypto.randomUUID();
+  expect(await createInitialPassword(password)).toBe(true);
+  expect(await refreshAuthSessionExpiry()).toBe(true);
+  await clearAuthSession();
+  expect(await isAuthSessionValid()).toBe(false);
+  await reopen();
+  expect(await loginWithSecret(password)).toBe(true);
+  expect(await isAuthSessionValid()).toBe(true);
+});
+
+test('编辑保留编号、创建时间、顺序和关联排班，重启后仍能读取', async () => {
+  const original = await people.create(person);
+  const item = await schedules.create({ ...day, personId: original.id });
+  const patch = { name: '陈二', color: '#abcdef', baseRestDays: 0 };
+  await people.update(original.id, patch);
+  await reopen();
+  expect(await people.getAll()).toMatchObject([{
+    ...patch, id: original.id, order: original.order, createdAt: original.createdAt, archivedAt: null,
+  }]);
+  expect(await schedules.getByPersonAndMonth(original.id, month)).toEqual([item]);
+  expect(await people.isNameExists(patch.name, original.id)).toBe(false);
+  expect(await people.isNameExists(patch.name)).toBe(true);
+});
+
+test('落盘失败后回到已保存状态，下次成功保存不会夹带失败的修改', async () => {
+  const original = await people.create(person);
+  const blocked = dbFile + '.tmp';
+  await mkdir(blocked);
+  await expect(people.update(original.id, { name: '意外修改' })).rejects.toThrow();
+  await rmdir(blocked);
+  expect(await people.getById(original.id)).toEqual(original);
+  await settingsService.updateSettings({ fontSize: 16 });
+  await reopen();
+  expect(await people.getById(original.id)).toEqual(original);
+  expect(await settingsService.getSettings()).toEqual({ fontSize: 16 });
+  await people.update(original.id, { name: '重试成功' });
+  expect(await people.isNameExists('重试成功')).toBe(true);
+});
+
+test('同名人员按编号排序，批处理中途失败时撤销全部更新', async () => {
+  const [a, b] = await people.batchCreate([person, person]);
+  await people.batchUpdate([{ id: a.id, data: { order: 2 } }, { id: b.id, data: { order: 1 } }]);
+  await expect(people.batchUpdate([
+    { id: a.id, data: { name: '已改名' } }, { id: 'missing', data: { order: 1 } },
+  ])).rejects.toThrow('人员不存在');
+  expect((await people.getAll()).map(p => p.id)).toEqual([b.id, a.id]);
+  expect((await people.getById(a.id))?.name).toBe(person.name);
+});
+
+test('归档人员只保留历史排班，重新添加同名人员有独立编号', async () => {
+  const { id } = await people.create(person);
+  const today = getDateString();
+  const dates = ['2001-01-01', today, '2099-12-31'];
+  await schedules.batchCreate(dates.map(date => ({ ...day, date, month: date.slice(0, 7), personId: id })));
+  await people.delete(id);
+  expect(await people.getAll()).toEqual([]);
+  expect(await people.isNameExists(person.name)).toBe(false);
+  expect(await schedules.getAll()).toMatchObject([{ personId: id, date: dates[0] }]);
+  expect((await exportConfiguration(true)).data.schedules).toHaveLength(0);
+  expect((await exportConfiguration(true, true)).data.schedules).toHaveLength(1);
+  await expect(schedules.create({ ...day, personId: id })).rejects.toThrow('人员已删除');
+  expect((await people.create(person)).id).not.toBe(id);
+});
+
+test('系统休息班不可删除，普通班归档后保留记录并禁止继续排班', async () => {
+  await expect(shifts.delete(rest)).rejects.toThrow('不可删除');
+  const { id: personId } = await people.create(person);
+  const { id: shiftId } = await shifts.create({ name: '晚班', color: '#aaaaaa', isRest: false });
+  await shifts.update(shiftId, { name: '夜班' });
+  await schedules.create({ ...day, personId, shiftId });
+  await shifts.delete(shiftId);
+  expect(await shifts.isNameExists('夜班')).toBe(false);
+  expect(await shifts.hasScheduleRecords(shiftId)).toBe(true);
+  await expect(schedules.create({ ...day, personId, shiftId })).rejects.toThrow('班次已删除');
+});
+
+test('补休按年月更新，人员统计包含月休、补休和已排休', async () => {
+  const { id } = await people.create({ ...person, baseRestDays: 0 });
+  await schedules.create({ ...day, personId: id, shiftId: rest });
+  expect((await people.getAllWithStatistics(month))[0].statistics?.isOverRest).toBe(true);
+  const config = { year: 2028, month: 2, extraRestDays: 1 };
+  const original = await extraRestConfigs.create(config);
+  await extraRestConfigs.batchUpsert([{ ...config, extraRestDays: 3 }, { ...config, month: 3 }]);
+  expect(await extraRestConfigs.getByYear(2028)).toHaveLength(2);
+  expect((await extraRestConfigs.getByYearAndMonth(2028, 2))?.id).toBe(original.id);
+  expect((await people.getAllWithStatistics(month))[0].statistics).toMatchObject({
+    extraRestDays: 3, scheduledRestDays: 1, remainingRestDays: 2, isOverRest: false,
+  });
+});
+
+test('同班重复点击幂等，跨班冲突与批量冲突都禁止写入', async () => {
+  const { id: personId } = await people.create(person);
+  const input = { ...day, personId };
+  const { schedule } = await scheduleService.assignShiftToPerson(input);
+  expect(await scheduleService.assignShiftToPerson(input)).toEqual({ outcome: 'same-shift', schedule });
+  await expect(scheduleService.assignShiftToPerson({ ...input, shiftId: rest })).rejects.toThrow('不能重复安排');
+  await expect(schedules.batchCreate([{ ...input, date: '2028-02-29' }, input])).rejects.toThrow('不能重复安排');
+  expect(await schedules.getAll()).toEqual([schedule]);
+});
+
+test('拖拽插入、排序、同日换班及清空个人和整月排班', async () => {
+  const [a, b] = await people.batchCreate([person, { ...person, name: '小李' }]);
+  const first = await scheduleService.appendScheduleToCell({ ...day, personId: a.id });
+  const inserted = await scheduleService.insertScheduleIntoCell({ ...day, personId: b.id, targetIndex: 0 });
+  expect(inserted.updated).toMatchObject([{ id: first.id, order: 2 }]);
+  const reordered = await scheduleService.reorderSchedulesInCell({
+    ...day, personId: a.id, targetIndex: 0, schedules: await schedules.getAll(),
+  });
+  expect(reordered).toMatchObject([{ personId: a.id, order: 1 }, { personId: b.id, order: 2 }]);
+  const result = await scheduleService.moveScheduleToCell({
+    personId: a.id, sourceDate: day.date, sourceShiftId: day.shiftId, targetDate: day.date,
+    targetShiftId: rest, month, targetIndex: 0,
+  });
+  expect(result.movedSchedule).toMatchObject({ id: first.id, shiftId: rest });
+  expect(await scheduleService.clearPersonMonthSchedules(a.id, month)).toBe(1);
+  expect(await schedules.getByMonth(month)).toMatchObject([{ personId: b.id }]);
+  expect(await scheduleService.clearMonthSchedules(month)).toBe(1);
+  expect(await scheduleService.clearMonthSchedules(month)).toBe(0);
+});
+
+test.each(['copy', 'move'] as const)('整格 %s 跳过冲突，保留冲突人员的原排班', async (mode) => {
+  const [a, b] = await people.batchCreate([person, { ...person, name: '小李' }]);
+  const targetDate = '2028-02-29';
+  await schedules.batchCreate([
+    { ...day, personId: a.id }, { ...day, personId: b.id },
+    { ...day, personId: b.id, shiftId: rest, date: targetDate },
+  ]);
+  const params = {
+    sourceDate: day.date, sourceShiftId: day.shiftId, targetDate, targetShiftId: day.shiftId,
+    month, schedules: await schedules.getAll(), mode,
+  };
+  await expect(scheduleService.transferCellSchedules({ ...params, targetDate: day.date, mode: 'copy' }))
+    .rejects.toThrow('同一天内不能复制');
+  expect(await scheduleService.transferCellSchedules(params)).toMatchObject({
+    createdCount: 1, conflictCount: 1, skippedPersonIds: [b.id],
+  });
+  expect(await schedules.getByDate(targetDate)).toHaveLength(2);
+  expect(await schedules.getByDate(day.date)).toHaveLength(mode === 'copy' ? 2 : 1);
+  expect(await schedules.getByPersonAndDate(b.id, day.date)).toBeTruthy();
+});
+
+test('配置 JSON 备份清空再恢复，保留人员、班次、补休和排班', async () => {
+  const { id } = await people.create(person);
+  await extraRestConfigs.create({ year: 2028, month: 2, extraRestDays: 3 });
+  const item = await schedules.create({ ...day, personId: id });
+  const backup = JSON.parse(JSON.stringify(await exportConfiguration(true, true)));
+  assertImportPayload(backup);
+  const { data } = validateImportData(backup.data);
+  await people.create({ ...person, name: '新建' });
+  await importConfiguration(data, { importArchivedPeople: true, replaceAllBeforeImport: true });
+  await reopen();
+  expect(await people.getAll()).toMatchObject([{ id, ...person }]);
+  expect(await schedules.getAll()).toMatchObject([{ id: item.id, personId: id, ...day }]);
+  expect(await shifts.getDefaultShifts()).toMatchObject([{ id: rest }]);
+  expect(await extraRestConfigs.getAll()).toMatchObject([{ extraRestDays: 3 }]);
+  expect((await exportConfiguration(false)).data.schedules).toBeUndefined();
+});
+
+test.each([true, false])('导入同日冲突原子回滚，清空模式 %s', async (replaceAllBeforeImport) => {
+  const original = await people.create(person);
+  const first = await schedules.create({ ...day, personId: original.id });
+  const conflict = { ...first, id: 'other', shiftId: rest };
+  const data = {
+    people: [{ ...original, name: '错误修改' }], shifts: await shifts.getAll(),
+    schedules: replaceAllBeforeImport ? [first, conflict] : [conflict],
+  };
+  await expect(importConfiguration(data, { importArchivedPeople: true, replaceAllBeforeImport })).rejects.toThrow('不能重复安排');
+  expect(await people.getAll()).toEqual([original]);
+  await reopen();
+  expect(await schedules.getAll()).toEqual([first]);
+});
+
+test('旧版 SQLite 迁移保留历史记录，重复启动不重复迁移', async () => {
+  const { id } = await people.create(person);
+  const item = await schedules.create({ ...day, personId: id });
+  const SQL = await initSqlJs();
+  const legacy = new SQL.Database(await readFile(dbFile));
+  legacy.run('DELETE FROM schema_migrations WHERE version > 1');
+  legacy.run('CREATE UNIQUE INDEX legacy_slot ON schedules(person_id, date)');
+  await writeFile(dbFile, legacy.export());
+  legacy.close();
+  await reopen();
+  await people.update(id, { baseRestDays: 0 });
+  await reopen();
+  expect(await schedules.getAll()).toEqual([item]);
+  expect((await people.getById(id))?.baseRestDays).toBe(0);
+  const migrated = new SQL.Database(await readFile(dbFile));
+  expect(migrated.exec('SELECT version FROM schema_migrations ORDER BY version')[0].values).toEqual([[1], [2]]);
+  migrated.close();
+});
+
+test.each(['2028-02-30', '2029-02-01'])('节假日日期 %s 无效或年份不匹配时保留上次导入', async (date) => {
+  const entry = { date: '2028-02-29', name: '测试假日', type: 'public_holiday' };
+  const payload = { year: 2028, region: 'CN', dates: [entry] };
+  await holidayService.importHolidayJson(payload);
+  await expect(holidayService.importHolidayJson({ ...payload, dates: [{ ...entry, date }] })).rejects.toThrow('日期格式无效');
+  const days = await holidayService.getEffectiveMonthDateMap('CN', '2028-02');
+  expect(days.get(entry.date)).toMatchObject({ label: entry.name, marker: '休' });
+});
+
+test('远程节假日源均返回 404 时记录失败状态并保留内置日历', async () => {
+  const { year, dates } = BUILTIN_HOLIDAY_PAYLOAD.data;
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 404 }));
+  await expect(holidayService.syncYearFromRemote(year)).rejects.toThrow('未找到');
+  expect((await holidayService.getManagementSummary()).syncStates).toMatchObject([{ year, lastSyncStatus: 'failed' }]);
+  expect((await holidayService.getYearStats('CN', year)).total).toBe(dates.length);
+});
+
+test('手动节假日优先于远程和内置，清理后按来源回退', async () => {
+  const { year, dates } = BUILTIN_HOLIDAY_PAYLOAD.data;
+  const { date } = dates[0];
+  const payload = { year, region: 'CN', dates: [{ date, name: '远程', type: 'transfer_workday' }] };
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(payload));
+  await holidayService.syncYearFromRemote(year);
+  await holidayService.importHolidayJson({ ...payload, dates: [{ ...payload.dates[0], name: '手动' }] });
+  const getEntry = async () => (await holidayService.getEffectiveMonthDateMap('CN', date.slice(0, 7))).get(date);
+  expect(await getEntry()).toMatchObject({ label: '手动', marker: '班' });
+  await holidayService.clearManualImportData();
+  expect(await getEntry()).toMatchObject({ label: '远程' });
+  await holidayService.clearRemoteData();
+  expect(await getEntry()).toMatchObject({ source: 'builtin' });
+});
+
+test('同名班次导出 Excel 仍按编号区分，闰日记录出现在最后一行', async () => {
+  const { Workbook } = await import('exceljs');
+  const staff = await people.batchCreate([person, { ...person, name: '小李' }]);
+  const shift = { name: '早班', isRest: false, color: '#abcdef' };
+  const groups = await shifts.batchCreate([shift, shift]);
+  const items = await schedules.batchCreate(groups.map((group, index) => ({
+    ...day, shiftId: group.id, personId: staff[index].id, date: '2028-02-29',
+  })));
+  const file = await excelExportService.exportMonthlySchedule(month, groups, staff, items);
+  const workbook = new Workbook();
+  await workbook.xlsx.load(await file.arrayBuffer());
+  const sheet = workbook.worksheets[0];
+  expect(sheet.rowCount).toBe(30);
+  expect(sheet.getCell('A30').value).toBe('02-29');
+  expect(sheet.getCell('C30').value).toBe(person.name);
+  expect(sheet.getCell('G30').value).toBe('小李');
+}, 20000);
