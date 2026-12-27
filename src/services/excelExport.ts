@@ -15,7 +15,7 @@ interface MonthlyExportData {
   date: string
   /** 星期几 */
   weekday: string
-  /** 各班次的人员列表（班次名称 -> 人员姓名列表） */
+  /** 各班次的人员列表（班次 ID -> 人员姓名列表） */
   shifts: Record<string, string[]>
 }
 
@@ -80,7 +80,7 @@ export class ExcelExportService {
         )
           .map(s => s.personId)
         
-        shiftPeople[shift.name] = sortedPersonIds
+        shiftPeople[shift.id] = sortedPersonIds
           .map(id => peopleMap.get(id)?.name)
           .filter(Boolean) as string[]
       })
@@ -104,7 +104,7 @@ export class ExcelExportService {
     const maxPerShift = shifts.map(shift => {
       let max = 1
       for (const d of exportData) {
-        const list = d.shifts[shift.name] || []
+        const list = d.shifts[shift.id] || [];
         if (list.length > max) max = list.length
       }
       const minSpan = shift.isRest ? 1 : 4
@@ -159,7 +159,7 @@ export class ExcelExportService {
       let c = 3
       shifts.forEach((shift, idx) => {
         const span = maxPerShift[idx]
-        const names = d.shifts[shift.name] || []
+        const names = d.shifts[shift.id] || [];
         for (let k = 0; k < span; k++) {
           worksheet.getCell(rowIndex, c + k).value = names[k] || ''
         }

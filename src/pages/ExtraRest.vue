@@ -27,6 +27,8 @@
               :min="0"
               :max="31"
               :step="1"
+              step-strictly
+              :value-on-clear="0"
               :disabled="isConfigSaving(row.month)"
               @change="handleConfigChange(row)"
               style="width: 120px"
@@ -57,6 +59,8 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 import type { ExtraRestConfig } from "@/types";
 import { repositories } from "@/repositories";
+
+const emit = defineEmits<{ saved: [] }>();
 
 // 响应式数据
 const configs = ref<ExtraRestConfig[]>([]);
@@ -136,6 +140,7 @@ const handleConfigChange = async (config: ExtraRestConfig) => {
       config.id = newConfig.id;
     }
 
+    emit('saved');
     ElMessage.success(`${config.month}月配置已更新`);
   } catch (error) {
     console.error("保存配置失败:", error);

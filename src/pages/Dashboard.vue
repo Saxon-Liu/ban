@@ -4,7 +4,7 @@
       <el-tabs v-model="activeTab" type="border-card" class="dashboard-tabs">
         <el-tab-pane label="人员管理" name="people">
           <div class="tab-content-wrapper">
-            <PeoplePage />
+            <PeoplePage ref="peoplePage" />
           </div>
         </el-tab-pane>
         <el-tab-pane label="班次管理" name="shifts">
@@ -14,7 +14,7 @@
         </el-tab-pane>
         <el-tab-pane label="补休管理" name="extraRest">
           <div class="tab-content-wrapper">
-            <ExtraRestPage />
+            <ExtraRestPage @saved="refreshPeople" />
           </div>
         </el-tab-pane>
         <el-tab-pane label="配置管理" name="config">
@@ -29,7 +29,7 @@
       <section class="dashboard-column">
         <el-tabs v-model="leftColumnTab" type="border-card" class="column-tabs">
           <el-tab-pane label="人员管理" name="people">
-            <div class="column-panel"><PeoplePage /></div>
+            <div class="column-panel"><PeoplePage ref="peoplePage" /></div>
           </el-tab-pane>
           <el-tab-pane label="班次管理" name="shifts">
             <div class="column-panel"><ShiftsPage /></div>
@@ -40,7 +40,7 @@
       <section class="dashboard-column">
         <el-tabs v-model="rightColumnTab" type="border-card" class="column-tabs">
           <el-tab-pane label="补休管理" name="extraRest">
-            <div class="column-panel"><ExtraRestPage /></div>
+            <div class="column-panel"><ExtraRestPage @saved="refreshPeople" /></div>
           </el-tab-pane>
           <el-tab-pane label="配置管理" name="config">
             <div class="column-panel"><ConfigPage /></div>
@@ -50,9 +50,9 @@
     </div>
 
     <div v-else class="dashboard-grid">
-      <div class="dashboard-grid-cell"><PeoplePage /></div>
+      <div class="dashboard-grid-cell"><PeoplePage ref="peoplePage" /></div>
       <div class="dashboard-grid-cell"><ShiftsPage /></div>
-      <div class="dashboard-grid-cell"><ExtraRestPage /></div>
+      <div class="dashboard-grid-cell"><ExtraRestPage @saved="refreshPeople" /></div>
       <div class="dashboard-grid-cell"><ConfigPage /></div>
     </div>
   </div>
@@ -72,6 +72,8 @@ const FOUR_GRID_MIN_WIDTH = 1440
 const FOUR_GRID_MIN_HEIGHT = 850
 
 const dashboardElement = ref<HTMLElement | null>(null)
+const peoplePage = ref<InstanceType<typeof PeoplePage> | null>(null);
+const refreshPeople = () => peoplePage.value?.loadPeople();
 const layoutMode = ref<LayoutMode>('two-column-tabs')
 const activeTab = ref('people')
 const leftColumnTab = ref('people')
