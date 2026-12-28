@@ -33,6 +33,7 @@ vite.config.ts.timestamp-*
 .vite-inspect/
 
 # Local project-only directories
+.local-test/
 .history/
 .trae/
 

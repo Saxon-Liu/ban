@@ -1,6 +1,6 @@
 # 排班管理系统
 
-本项目是一个本地优先的排班管理工具，支持 Web 开发模式和 Windows Electron 桌面版。它主要用于日常观察、快速试排和导出 Excel，最终排班结果仍可手动录入到钉钉 OA 等正式系统中。核心数据保存在本机 IndexedDB 中，不依赖后端服务，适合单人、单电脑、离线维护排班草稿。
+本项目是一个本地优先的 Windows Electron 排班管理工具。它主要用于日常观察、快速试排和导出 Excel，最终排班结果仍可手动录入到钉钉 OA 等正式系统中。核心数据保存在本机 SQLite 数据库中，不依赖后端服务，适合单人、单电脑、离线维护排班草稿。
 
 ## 功能概览
 
@@ -17,15 +17,15 @@
 
 ### 登录页
 
-![登录页](docs/images/login.png)
+![登录页面](docs/images/login.png)
 
-### 排班主页
+### 排班管理
 
-![排班主页](docs/images/schedule.png)
+![排班管理页面](docs/images/schedule.png)
 
-### 配置页
+### 管理页四宫格
 
-![配置页](docs/images/dashboard.png)
+![管理页四宫格](docs/images/dashboard.png)
 
 ## 下载与安装
 
@@ -41,9 +41,9 @@ GitHub Release 通常会提供 3 类 Windows 产物：
 
 ## 首次使用
 
-1. 打开应用并登录。
-2. 使用打包前在本地 `.env.local` 中配置的默认登录密码（未配置内置默认密码的开发模式将在首次启动时引导创建密码）。
-3. 忘记密码时，可使用打包前配置的恢复码重置密码。
+1. 打开应用。
+2. 首次运行时按页面提示创建登录密码。已配置默认密码的发布包可以直接使用默认密码登录。
+3. 忘记密码时，可使用打包时配置的恢复码重置密码。
 4. 进入“班次管理”确认或调整班次。
 5. 进入“人员管理”录入人员和基础休息天数。
 6. 进入“排班管理”选择月份并开始排班。
@@ -88,12 +88,9 @@ GitHub Release 通常会提供 3 类 Windows 产物：
 
 ### 数据保存位置
 
-系统默认使用 IndexedDB 保存业务数据：
+系统使用 SQLite 保存业务数据，数据库位于桌面应用的 `userData/data/ban.sqlite`。Windows 下通常位于 `%APPDATA%\班\data\ban.sqlite`。
 
-- Web 模式：保存在当前浏览器本地数据中
-- Electron 桌面版：保存在当前桌面应用环境中
-
-因此，换电脑、重装系统、清理浏览器/应用数据，都可能导致本地数据丢失。重要数据请定期备份。
+换电脑、重装系统或清理应用数据前，请先导出配置备份。
 
 ### 推荐备份时机
 
@@ -117,10 +114,10 @@ GitHub Release 通常会提供 3 类 Windows 产物：
 
 导入配置时支持两种策略：
 
-- 合并导入：保留当前数据，按 ID 合并导入内容
+- 合并导入：保留当前数据，合并备份中的记录
 - 清空后恢复：先清空当前业务数据，再导入备份
 
-导入的排班也要求同一人员每天只有一条记录。配置文件包含同日多班，或合并内容与本地排班冲突时，导入会提示并回滚。
+如果同一人员在同一天有多个班次，或备份中的排班与本地排班冲突，应用会提示原因并保留导入前的数据。
 
 如果需要完整还原旧备份，建议勾选“导入前清空现有数据”。如果备份里包含历史删除人员及其排班，还需要勾选“包含已删除人员”。
 
@@ -161,7 +158,7 @@ GitHub Release 通常会提供 3 类 Windows 产物：
 - 窗口无响应和恢复响应
 - 本地 crash dump 状态
 
-日志默认写入桌面应用的 `userData/logs` 目录。Windows 下通常类似 `%APPDATA%\班\logs`，目录名会跟随应用名称“班”。如果界面没有提供日志导出入口，可以手动进入该目录查找 `app-*.log` 和 `error-*.log`。
+日志默认写入桌面应用的 `userData/logs` 目录。Windows 下通常类似 `%APPDATA%\班\logs`，目录名会跟随应用名称“班”。配置管理页提供“导出日志”入口，可以合并导出日志和诊断信息。
 
 崩溃 dump 由 Electron `crashReporter` 本地采集，当前配置为不上传服务器。日志导出能力会追加 `crash-diagnostics.json`，其中包含 crash dump 目录和最近 dump 文件列表。
 
@@ -202,7 +199,7 @@ GitHub Release 通常会提供 3 类 Windows 产物：
 - Vue 3
 - TypeScript
 - Element Plus
-- IndexedDB
+- SQLite（sql.js）
 - Electron 39
 - Vite
 - electron-builder
@@ -225,50 +222,16 @@ npm ci
 npm install
 ```
 
-### 开发命令
+### 开发与打包
 
-| 命令 | 说明 |
-| --- | --- |
-| `npm run dev` | 启动 Web 开发模式 |
-| `npm run dev:electron` | 启动 Electron 开发模式 |
-| `npm run type-check` | 检查 Vue/前端类型 |
-| `npm run type-check:electron` | 检查 Electron 主进程和 preload 类型 |
-| `npm run lint` | 运行 ESLint |
+- `npm run dev` 直接启动 Electron 开发模式。
+- `npm start` 打开菜单，按 ↑ ↓ 选择，按 Enter 执行，按 Esc 返回，按 Q 退出。测试、代码检查、构建与打包、维护各有子菜单。
 
-### 构建与打包
+选择“打包并启动本地测试副本”可在仓库旁的 `ban-test/<版本>/<时间>/win-unpacked` 启动独立副本。以后双击其中的 `启动本地测试.cmd`，可继续使用该副本的测试数据。
 
-打包前需要配置本机默认密码和恢复码：
+首次打包按提示设置默认密码和恢复码，配置保存在本机的 `.env.local`。GitHub Actions 从仓库 Secrets 读取 `APP_DEFAULT_PASSWORD` 和 `APP_RESET_CODE`。
 
-- 首次运行任意打包命令（或手动运行 `npm run check:auth-config`）时，如果本地缺少 `.env.local` 或配置不完整，终端会自动引导输入并生成 `.env.local`
-- 也可以复制 `.env.example` 为 `.env.local` 并填写 `APP_DEFAULT_PASSWORD` 与 `APP_RESET_CODE`
-- `.env.local` 已被 `.gitignore` 忽略，不会被提交到仓库
-- 如果使用 GitHub Actions 自动发布，请在仓库 Settings -> Secrets and variables -> Actions 中配置 `APP_DEFAULT_PASSWORD` 与 `APP_RESET_CODE`
-
-| 命令 | 产物/用途 |
-| --- | --- |
-| `npm run check:auth-config` | 检查并引导生成打包前本地安全配置文件 `.env.local` |
-| `npm run build:desktop` | 只构建桌面应用所需的 `dist` 和 `dist-electron`，不生成安装包 |
-| `npm run pack:dir` | 生成未压缩的本地目录，适合快速验证打包后行为 |
-| `npm run build:portable` | 生成便携版 `ban-<version>-portable.exe` |
-| `npm run build:setup` | 生成安装版 `ban-<version>-setup.exe` |
-| `npm run build:green` | 生成绿色版 `ban-<version>-green.zip` |
-| `npm run build:all` | 同时生成 portable、setup、zip |
-
-打包产物输出到：
-
-```text
-release/<version>/
-```
-
-`build:portable`、`build:setup`、`build:green`、`build:all` 和 `pack:dir` 会在打包前执行：
-
-1. 检查/引导生成本地 `.env.local` 安全配置
-2. 如果当前版本的 `release/<version>/` 已存在，先询问是否删除旧产物并覆盖；确认后才清理目录，取消则停止打包。若目录被资源管理器或运行中的程序占用，终端会提示关闭占用后按回车重试
-3. 更新内置节假日数据
-4. 执行 `build:desktop`
-5. 运行 `electron-builder`
-
-GitHub Actions 在无交互环境中使用 `RELEASE_OVERWRITE=1` 自动替换同版本产物。手动无交互打包时，也可以设置该环境变量来确认覆盖。
+“构建与打包”可生成桌面程序、未压缩目录或 Windows 发布包。打包产物放在 `release/<版本>/`，覆盖同版本产物前会提示确认。
 
 ### 发布文件命名
 
@@ -288,7 +251,7 @@ GitHub Actions 在无交互环境中使用 `RELEASE_OVERWRITE=1` 自动替换同
 ├─ src/                      Vue 业务代码
 │  ├─ pages/                 页面
 │  ├─ services/              业务服务
-│  ├─ repositories/          IndexedDB 数据访问
+│  ├─ repositories/          数据访问适配层
 │  ├─ composables/           Vue 组合式逻辑
 │  ├─ utils/                 工具函数和常量
 │  └─ types/                 类型定义
