@@ -117,6 +117,34 @@ const REGION: HolidayRegion = BUILTIN_HOLIDAY_REGION
 const REQUEST_TIMEOUT_MS = 8000
 const AUTH_EXPIRY_HOURS = 1
 const nowIso = () => new Date().toISOString()
+const syncWaitBuffer = new Int32Array(new SharedArrayBuffer(4))
+
+function waitForFileUnlock(delayMs: number) {
+  Atomics.wait(syncWaitBuffer, 0, 0, delayMs)
+}
+
+function replaceFileWithRetry(sourceFile: string, targetFile: string) {
+  const retryableCodes = new Set(['EACCES', 'EBUSY', 'EPERM'])
+  let lastError: unknown
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      fs.renameSync(sourceFile, targetFile)
+      return
+    } catch (error) {
+      lastError = error
+      const code = error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : ''
+      if (!retryableCodes.has(code) || attempt === 9) {
+        throw error
+      }
+      waitForFileUnlock(25 * (attempt + 1))
+    }
+  }
+
+  throw lastError
+}
 
 function generateId(): string {
   return crypto.randomUUID()
@@ -670,7 +698,7 @@ export class SQLiteAppService {
     try {
       const bytes = this.db.export();
       fs.writeFileSync(tmpFile, bytes);
-      fs.renameSync(tmpFile, this.dbFile);
+      replaceFileWithRetry(tmpFile, this.dbFile);
       return bytes;
     } catch (error) {
       try {
