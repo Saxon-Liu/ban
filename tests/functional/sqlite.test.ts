@@ -12,6 +12,10 @@ import { assertImportPayload, validateImportData } from '@/services/configTransf
 import { excelExportService } from '@/services/excelExport';
 import { getDateString } from '@/utils/common';
 import { clearAuthSession, createInitialPassword, isAuthSessionValid, loginWithSecret, refreshAuthSessionExpiry } from '@/utils/auth';
+import legacyArchivedPerson from '../fixtures/config-import/legacy-v1-archived-person.json';
+import legacyMissingPerson from '../fixtures/config-import/legacy-v1-missing-person.json';
+import legacyMissingShift from '../fixtures/config-import/legacy-v1-missing-shift.json';
+import legacyWithSchedules from '../fixtures/config-import/legacy-v1-with-schedules.json';
 
 const { people, shifts, schedules, extraRestConfigs } = repositories;
 const person = { name: '陈一', color: '#123456', baseRestDays: 8 };
@@ -202,6 +206,60 @@ test('配置 JSON 备份清空再恢复，保留人员、班次、补休和排�
   expect(await shifts.getDefaultShifts()).toMatchObject([{ id: rest }]);
   expect(await extraRestConfigs.getAll()).toMatchObject([{ extraRestDays: 3 }]);
   expect((await exportConfiguration(false)).data.schedules).toBeUndefined();
+});
+
+test('旧版 v1 JSON 导入 SQLite 后保留人员、排班和补休配置', async () => {
+  assertImportPayload(legacyWithSchedules);
+  const { data } = validateImportData(legacyWithSchedules.data);
+
+  await importConfiguration(data, { importArchivedPeople: true, replaceAllBeforeImport: true });
+
+  expect(await people.getAll()).toMatchObject([
+    { id: 'legacy-person-101', name: '排班人员甲' },
+    { id: 'legacy-person-102', name: '排班人员乙' },
+  ]);
+  expect(await schedules.getAll()).toMatchObject([
+    { id: 'legacy-schedule-101', personId: 'legacy-person-101', shiftId: 'legacy-shift-101' },
+    { id: 'legacy-schedule-102', personId: 'legacy-person-102', shiftId: 'shift-default-rest' },
+  ]);
+  expect(await extraRestConfigs.getByYearAndMonth(2025, 2)).toMatchObject({
+    id: 'legacy-rest-config-101',
+    extraRestDays: 2,
+  });
+});
+
+test('旧版已删除人员导入选项控制人员和历史排班恢复范围', async () => {
+  assertImportPayload(legacyArchivedPerson);
+  const { data } = validateImportData(legacyArchivedPerson.data);
+
+  await importConfiguration(data, { importArchivedPeople: false, replaceAllBeforeImport: true });
+  expect(await people.getAll()).toMatchObject([{ id: 'legacy-person-active', name: '活动人员' }]);
+  expect(await schedules.getAll()).toMatchObject([{ id: 'legacy-schedule-active' }]);
+
+  await importConfiguration(data, { importArchivedPeople: true, replaceAllBeforeImport: true });
+  expect(await people.getAllIncludingArchived()).toMatchObject([
+    { id: 'legacy-person-active', archivedAt: null },
+    { id: 'legacy-person-archived', archivedAt: expect.any(String) },
+  ]);
+  expect(await schedules.getAll()).toHaveLength(2);
+});
+
+test('旧版缺失人员和缺失班次的历史排班通过占位记录保留', async () => {
+  assertImportPayload(legacyMissingPerson);
+  const missingPersonData = validateImportData(legacyMissingPerson.data).data;
+  await importConfiguration(missingPersonData, { importArchivedPeople: false, replaceAllBeforeImport: true });
+  expect(await people.getAllIncludingArchived()).toMatchObject([
+    { id: 'legacy-person-missing', name: '导入补全人员1', archivedAt: expect.any(String) },
+  ]);
+  expect(await schedules.getAll()).toMatchObject([{ id: 'legacy-schedule-missing-person' }]);
+
+  assertImportPayload(legacyMissingShift);
+  const missingShiftData = validateImportData(legacyMissingShift.data).data;
+  await importConfiguration(missingShiftData, { importArchivedPeople: false, replaceAllBeforeImport: true });
+  expect(await shifts.getAllIncludingArchived()).toMatchObject([
+    { id: 'legacy-shift-missing', name: '导入补全班次1', archivedAt: expect.any(String) },
+  ]);
+  expect(await schedules.getAll()).toMatchObject([{ id: 'legacy-schedule-missing-shift' }]);
 });
 
 test.each([true, false])('导入同日冲突原子回滚，清空模式 %s', async (replaceAllBeforeImport) => {

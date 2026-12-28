@@ -1,0 +1,31 @@
+{
+  "version": "1.0",
+  "timestamp": "2025-04-10T09:00:00.000Z",
+  "data": {
+    "people": [],
+    "shifts": [
+      {
+        "id": "legacy-shift-missing-person",
+        "name": "正常班",
+        "color": "#45B7D1",
+        "isRest": false,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2025-04-01T08:00:00.000Z",
+        "updatedAt": "2025-04-01T08:00:00.000Z"
+      }
+    ],
+    "schedules": [
+      {
+        "id": "legacy-schedule-missing-person",
+        "personId": "legacy-person-missing",
+        "shiftId": "legacy-shift-missing-person",
+        "date": "2025-04-08",
+        "month": "2025-04",
+        "order": 1,
+        "createdAt": "2025-04-07T08:00:00.000Z",
+        "updatedAt": "2025-04-07T08:00:00.000Z"
+      }
+    ]
+  }
+}

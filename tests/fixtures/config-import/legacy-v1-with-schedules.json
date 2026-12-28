@@ -1,0 +1,82 @@
+{
+  "version": "1.0",
+  "timestamp": "2025-02-10T09:00:00.000Z",
+  "data": {
+    "people": [
+      {
+        "id": "legacy-person-101",
+        "name": "排班人员甲",
+        "color": "#123456",
+        "baseRestDays": 8,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2025-02-01T08:00:00.000Z",
+        "updatedAt": "2025-02-01T08:00:00.000Z"
+      },
+      {
+        "id": "legacy-person-102",
+        "name": "排班人员乙",
+        "color": "#654321",
+        "baseRestDays": 6,
+        "order": 2,
+        "archivedAt": null,
+        "createdAt": "2025-02-01T08:00:00.000Z",
+        "updatedAt": "2025-02-01T08:00:00.000Z"
+      }
+    ],
+    "shifts": [
+      {
+        "id": "legacy-shift-101",
+        "name": "正常班",
+        "color": "#45B7D1",
+        "isRest": false,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2025-02-01T08:00:00.000Z",
+        "updatedAt": "2025-02-01T08:00:00.000Z"
+      },
+      {
+        "id": "legacy-rest-101",
+        "name": "休",
+        "color": "#96CEB4",
+        "isRest": true,
+        "order": 2,
+        "archivedAt": null,
+        "createdAt": "2025-02-01T08:00:00.000Z",
+        "updatedAt": "2025-02-01T08:00:00.000Z"
+      }
+    ],
+    "extraRestConfigs": [
+      {
+        "id": "legacy-rest-config-101",
+        "year": 2025,
+        "month": 2,
+        "extraRestDays": 2,
+        "createdAt": "2025-02-01T08:00:00.000Z",
+        "updatedAt": "2025-02-01T08:00:00.000Z"
+      }
+    ],
+    "schedules": [
+      {
+        "id": "legacy-schedule-101",
+        "personId": "legacy-person-101",
+        "shiftId": "legacy-shift-101",
+        "date": "2025-02-03",
+        "month": "2025-02",
+        "order": 1,
+        "createdAt": "2025-02-02T08:00:00.000Z",
+        "updatedAt": "2025-02-02T08:00:00.000Z"
+      },
+      {
+        "id": "legacy-schedule-102",
+        "personId": "legacy-person-102",
+        "shiftId": "legacy-rest-101",
+        "date": "2025-02-04",
+        "month": "2025-02",
+        "order": 1,
+        "createdAt": "2025-02-02T08:00:00.000Z",
+        "updatedAt": "2025-02-02T08:00:00.000Z"
+      }
+    ]
+  }
+}

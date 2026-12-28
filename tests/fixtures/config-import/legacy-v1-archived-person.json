@@ -1,0 +1,62 @@
+{
+  "version": "1.0",
+  "timestamp": "2025-03-10T09:00:00.000Z",
+  "data": {
+    "people": [
+      {
+        "id": "legacy-person-active",
+        "name": "活动人员",
+        "color": "#123456",
+        "baseRestDays": 8,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2025-03-01T08:00:00.000Z",
+        "updatedAt": "2025-03-01T08:00:00.000Z"
+      },
+      {
+        "id": "legacy-person-archived",
+        "name": "历史人员",
+        "color": "#654321",
+        "baseRestDays": 6,
+        "order": 2,
+        "archivedAt": "2025-03-05T08:00:00.000Z",
+        "createdAt": "2025-03-01T08:00:00.000Z",
+        "updatedAt": "2025-03-05T08:00:00.000Z"
+      }
+    ],
+    "shifts": [
+      {
+        "id": "legacy-shift-archived",
+        "name": "历史班次",
+        "color": "#45B7D1",
+        "isRest": false,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2025-03-01T08:00:00.000Z",
+        "updatedAt": "2025-03-01T08:00:00.000Z"
+      }
+    ],
+    "schedules": [
+      {
+        "id": "legacy-schedule-active",
+        "personId": "legacy-person-active",
+        "shiftId": "legacy-shift-archived",
+        "date": "2025-03-06",
+        "month": "2025-03",
+        "order": 1,
+        "createdAt": "2025-03-05T08:00:00.000Z",
+        "updatedAt": "2025-03-05T08:00:00.000Z"
+      },
+      {
+        "id": "legacy-schedule-archived",
+        "personId": "legacy-person-archived",
+        "shiftId": "legacy-shift-archived",
+        "date": "2025-03-07",
+        "month": "2025-03",
+        "order": 1,
+        "createdAt": "2025-03-05T08:00:00.000Z",
+        "updatedAt": "2025-03-05T08:00:00.000Z"
+      }
+    ]
+  }
+}

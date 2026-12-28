@@ -1,0 +1,62 @@
+{
+  "version": "1.0",
+  "timestamp": "2025-06-10T09:00:00.000Z",
+  "data": {
+    "people": [
+      {
+        "id": "legacy-person-rest",
+        "name": "旧休息人员",
+        "color": "#123456",
+        "baseRestDays": 8,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2025-06-01T08:00:00.000Z",
+        "updatedAt": "2025-06-01T08:00:00.000Z"
+      }
+    ],
+    "shifts": [
+      {
+        "id": "legacy-rest-a",
+        "name": "休",
+        "color": "#96CEB4",
+        "isRest": true,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2025-06-01T08:00:00.000Z",
+        "updatedAt": "2025-06-01T08:00:00.000Z"
+      },
+      {
+        "id": "legacy-rest-b",
+        "name": "休息",
+        "color": "#82E0AA",
+        "isRest": true,
+        "order": 2,
+        "archivedAt": null,
+        "createdAt": "2025-06-01T08:00:00.000Z",
+        "updatedAt": "2025-06-01T08:00:00.000Z"
+      }
+    ],
+    "schedules": [
+      {
+        "id": "legacy-rest-schedule-old",
+        "personId": "legacy-person-rest",
+        "shiftId": "legacy-rest-a",
+        "date": "2025-06-09",
+        "month": "2025-06",
+        "order": 1,
+        "createdAt": "2025-06-08T08:00:00.000Z",
+        "updatedAt": "2025-06-08T08:00:00.000Z"
+      },
+      {
+        "id": "legacy-rest-schedule-latest",
+        "personId": "legacy-person-rest",
+        "shiftId": "legacy-rest-b",
+        "date": "2025-06-09",
+        "month": "2025-06",
+        "order": 2,
+        "createdAt": "2025-06-09T08:00:00.000Z",
+        "updatedAt": "2025-06-09T08:00:00.000Z"
+      }
+    ]
+  }
+}

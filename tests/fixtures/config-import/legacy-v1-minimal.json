@@ -1,0 +1,40 @@
+{
+  "version": "1.0",
+  "timestamp": "2025-01-10T09:00:00.000Z",
+  "data": {
+    "people": [
+      {
+        "id": "legacy-person-001",
+        "name": "旧版人员",
+        "color": "#123456",
+        "baseRestDays": 8,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2025-01-01T08:00:00.000Z",
+        "updatedAt": "2025-01-01T08:00:00.000Z"
+      }
+    ],
+    "shifts": [
+      {
+        "id": "legacy-shift-morning",
+        "name": "早班",
+        "color": "#FF6B6B",
+        "isRest": false,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2025-01-01T08:00:00.000Z",
+        "updatedAt": "2025-01-01T08:00:00.000Z"
+      },
+      {
+        "id": "legacy-shift-rest",
+        "name": "休",
+        "color": "#96CEB4",
+        "isRest": true,
+        "order": 2,
+        "archivedAt": null,
+        "createdAt": "2025-01-01T08:00:00.000Z",
+        "updatedAt": "2025-01-01T08:00:00.000Z"
+      }
+    ]
+  }
+}
