@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, rm, rmdir } from 'node:fs/promises';
+import { createServer as createNetServer } from 'node:net';
 import { resolve } from 'node:path';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { build, createServer, type ViteDevServer } from 'vite';
@@ -8,6 +9,24 @@ let workspace: string;
 let server: ViteDevServer;
 let desktop: ElectronApplication;
 let page: Page;
+
+async function getAvailablePort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const probe = createNetServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = address && typeof address === 'object' ? address.port : 0;
+      probe.close((error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolvePort(port);
+      });
+    });
+  });
+}
 
 beforeAll(async () => {
   await mkdir('.vite', { recursive: true });
@@ -26,11 +45,17 @@ beforeAll(async () => {
       },
     },
   });
+  const port = await getAvailablePort();
   server = await createServer({
     mode: 'development',
     logLevel: 'error',
     optimizeDeps: { include: ['exceljs'] },
-    server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
+    server: {
+      host: '127.0.0.1',
+      port,
+      hmr: false,
+      watch: { ignored: ['**/.vite/**'] },
+    },
   });
   await server.listen();
   const profile = resolve(workspace, 'profile');
@@ -241,3 +266,16 @@ test('在排班表拖入人员，再将整格排班拖到次日', async () => {
   await cells.nth(1).locator('.schedule-tag').getByText('测试拖拽').waitFor();
   expect(await cells.first().locator('.schedule-tag').count()).toBe(0);
 }, 45000);
+
+test('配置管理页提供日志导出入口，字体设置立即生效并在刷新后保留', async () => {
+  await page.getByRole('tab', { name: '配置管理' }).click();
+  await page.getByRole('button', { name: '导出日志' }).waitFor();
+  await page.getByText('大', { exact: true }).click();
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.fontSize)).toBe('large');
+  await page.getByText('字体大小已更新', { exact: true }).waitFor();
+
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.fontSize)).toBe('large');
+  await page.getByRole('tab', { name: '配置管理' }).click();
+  await page.getByRole('button', { name: '导出日志' }).waitFor();
+}, 30000);

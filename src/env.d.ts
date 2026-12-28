@@ -24,8 +24,10 @@ interface ElectronAppContext {
 
 interface ElectronExportLogResult {
   success: boolean
+  reason?: 'canceled' | 'no-logs'
   filePath?: string
   files?: string[]
+  truncated?: boolean
 }
 
 interface ElectronSaveFileResult {

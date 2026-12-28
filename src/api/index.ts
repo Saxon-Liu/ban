@@ -288,6 +288,9 @@ export const settingsService = {
 }
 
 export const systemService = {
+  exportLog() {
+    return getElectronAPI().exportLog()
+  },
   async checkForUpdates() {
     const currentVersion = await getElectronAPI().getVersion()
     return invokeApp<{

@@ -77,6 +77,29 @@
           </div>
         </section>
 
+        <section class="config-block">
+          <div class="block-head">
+            <div class="block-icon log">
+              <el-icon><Document /></el-icon>
+            </div>
+            <div class="block-copy">
+              <h3>日志导出</h3>
+              <p>导出桌面端运行日志和诊断信息，便于反馈问题</p>
+            </div>
+          </div>
+          <div class="block-actions center-align">
+            <el-button
+              type="info"
+              plain
+              :loading="exportingLog"
+              :disabled="exportingConfig || importingConfig"
+              @click="handleExportLog"
+            >
+              导出日志
+            </el-button>
+          </div>
+        </section>
+
         <section class="config-block holiday-block" v-loading="holidayLoading">
           <div class="block-head">
             <div class="block-icon holiday">
@@ -372,6 +395,7 @@ import {
 } from "element-plus";
 import {
   Calendar,
+  Document,
   Download,
   Lock,
   Refresh,
@@ -407,6 +431,7 @@ const holidayFileInput = ref<HTMLInputElement | null>(null);
 const router = useRouter();
 const reinitializing = ref(false);
 const exportingConfig = ref(false);
+const exportingLog = ref(false);
 const importingConfig = ref(false);
 const exportSchedules = ref(true);
 const exportDeletedPeople = ref(false);
@@ -717,6 +742,29 @@ const handleExport = async () => {
     );
   } finally {
     exportingConfig.value = false;
+  }
+};
+
+const handleExportLog = async () => {
+  if (exportingLog.value) return;
+  exportingLog.value = true;
+  try {
+    const result = await systemService.exportLog();
+    if (!result.success) {
+      if (result.reason === "canceled") return;
+      ElMessage.info("当前没有可导出的日志");
+      return;
+    }
+
+    const message = result.truncated
+      ? "日志已导出，文件达到大小上限，部分较早内容未包含"
+      : "日志导出成功";
+    ElMessage.success(result.filePath ? message + "：" + result.filePath : message);
+  } catch (error) {
+    console.error("导出日志失败", error);
+    ElMessage.error(error instanceof Error ? error.message : "导出日志失败");
+  } finally {
+    exportingLog.value = false;
   }
 };
 
@@ -1132,6 +1180,15 @@ const handleHolidayFileChange = async (event: Event) => {
         180deg,
         var(--el-color-success-light-8),
         var(--el-color-success-light-9)
+      );
+    }
+
+    &.log {
+      color: var(--el-color-info);
+      background: linear-gradient(
+        180deg,
+        var(--el-color-info-light-8),
+        var(--el-color-info-light-9)
       );
     }
 

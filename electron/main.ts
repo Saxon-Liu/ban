@@ -15,6 +15,10 @@ const APP_NAME = '班'
 const APP_ID = 'com.paiban.electron'
 const MAX_RENDERER_LOG_FIELD_LENGTH = 4000
 const MAX_CRASH_DUMP_FILES = 20
+const MAX_LOG_EXPORT_BYTES = 20 * 1024 * 1024
+const LOG_EXPORT_TRUNCATION_NOTICE = '\n\n===== export-notice =====\n日志导出已达到 20 MB 上限，较早的内容或诊断信息可能未包含。\n'
+const MAX_LOG_EXPORT_CONTENT_BYTES =
+  MAX_LOG_EXPORT_BYTES - Buffer.byteLength(LOG_EXPORT_TRUNCATION_NOTICE, 'utf8')
 
 let crashReporterStarted = false
 let crashReporterStartError: string | null = null
@@ -507,23 +511,12 @@ class AppManager {
       return { success: true }
     })
     ipcMain.handle('exportLog', async () => {
-      const result = await dialog.showSaveDialog(this.getActiveMainWindow(), {
-        title: '导出日志',
-        defaultPath: `排班系统日志_${new Date().toISOString().slice(0, 10)}.log`,
-        filters: [
-          { name: '日志文件', extensions: ['log'] },
-          { name: '所有文件', extensions: ['*'] },
-        ],
-      })
-
-      if (result.canceled || !result.filePath) {
-        return { success: false }
-      }
-
       const logDir = path.join(app.getPath('userData'), 'logs')
       if (!fs.existsSync(logDir)) {
-        throw new Error('日志目录不存在')
+        return { success: false, reason: 'no-logs' as const }
       }
+
+      await Promise.all([appLogger.flush(), errorLogger.flush()])
 
       const files = await fsp.readdir(logDir)
       const logFiles = await Promise.all(
@@ -538,29 +531,92 @@ class AppManager {
 
       logFiles.sort((a, b) => b.mtime - a.mtime)
       if (logFiles.length === 0) {
-        throw new Error('没有可导出的日志')
+        return { success: false, reason: 'no-logs' as const }
+      }
+
+      const result = await dialog.showSaveDialog(this.getActiveMainWindow(), {
+        title: '导出日志',
+        defaultPath: `排班系统日志_${new Date().toISOString().slice(0, 10)}.log`,
+        filters: [
+          { name: '日志文件', extensions: ['log'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+      })
+
+      if (result.canceled || !result.filePath) {
+        return { success: false, reason: 'canceled' as const }
       }
 
       const writeStream = fs.createWriteStream(result.filePath, { encoding: 'utf8' })
       writeStream.write('\uFEFF')
-      for (const file of logFiles) {
-        writeStream.write(`===== ${file.name} =====\n`)
-        writeStream.write(await fsp.readFile(file.path, 'utf8'))
-        writeStream.write('\n\n')
+      let exportedBytes = Buffer.byteLength('\uFEFF', 'utf8')
+      let truncated = false
+
+      const writeChunk = (content: string) => {
+        if (truncated) return
+        const remaining = MAX_LOG_EXPORT_CONTENT_BYTES - exportedBytes
+        if (remaining <= 0) {
+          truncated = true
+          return
+        }
+
+        const bytes = Buffer.from(content, 'utf8')
+        if (bytes.length <= remaining) {
+          writeStream.write(content)
+          exportedBytes += bytes.length
+          return
+        }
+
+        writeStream.write(bytes.subarray(0, remaining).toString('utf8'))
+        exportedBytes = MAX_LOG_EXPORT_CONTENT_BYTES
+        truncated = true
       }
 
-      writeStream.write('===== crash-diagnostics.json =====\n')
-      writeStream.write(
-        JSON.stringify(
-          {
-            crashReporter: getCrashReporterDiagnostics(),
-            crashDumps: await this.collectCrashDumpFiles(),
-          },
-          null,
-          2
+      for (const file of logFiles) {
+        writeChunk(`===== ${file.name} =====\n`)
+        writeChunk(await fsp.readFile(file.path, 'utf8'))
+        writeChunk('\n\n')
+      }
+
+      if (!truncated) {
+        writeChunk('===== app-diagnostics.json =====\n')
+        writeChunk(
+          JSON.stringify(
+            {
+              appName: APP_NAME,
+              appVersion: app.getVersion(),
+              electronVersion: process.versions.electron || '',
+              chromeVersion: process.versions.chrome || '',
+              nodeVersion: process.versions.node || '',
+              platform: process.platform,
+              osRelease: os.release(),
+              arch: process.arch,
+              isPackaged: app.isPackaged,
+              runtimeMode: app.isPackaged ? 'packaged' : 'development',
+              userDataPath: app.getPath('userData'),
+              databasePath: path.join(app.getPath('userData'), 'data', 'ban.sqlite'),
+            },
+            null,
+            2
+          )
         )
-      )
-      writeStream.write('\n\n')
+        writeChunk('\n\n===== crash-diagnostics.json =====\n')
+        writeChunk(
+          JSON.stringify(
+            {
+              crashReporter: getCrashReporterDiagnostics(),
+              crashDumps: await this.collectCrashDumpFiles(),
+            },
+            null,
+            2
+          )
+        )
+        writeChunk('\n\n')
+      }
+
+      if (truncated) {
+        writeStream.write(LOG_EXPORT_TRUNCATION_NOTICE)
+      }
 
       await new Promise<void>((resolve, reject) => {
         writeStream.end(() => resolve())
@@ -575,6 +631,7 @@ class AppManager {
         success: true,
         filePath: result.filePath,
         files: logFiles.map((file) => file.name),
+        truncated,
       }
     })
     ipcMain.handle(

@@ -1,16 +1,28 @@
 import { reactive } from 'vue';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { repositories, scheduleService, settingsService } from '@/api';
+import { repositories, scheduleService, settingsService, systemService } from '@/api';
 
 const invoke = vi.fn(async (action: string, ...args: unknown[]) => structuredClone({ action, args }));
+const exportLog = vi.fn(async (): Promise<ElectronExportLogResult> => ({
+  success: true,
+  filePath: 'C:/temp/ban.log',
+  files: ['app.log'],
+}));
 
 beforeEach(() => {
-  vi.stubGlobal('window', { electronAPI: { isElectron: true, invokeAppAction: invoke } });
+  vi.stubGlobal('window', {
+    electronAPI: {
+      isElectron: true,
+      invokeAppAction: invoke,
+      exportLog,
+    },
+  });
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   invoke.mockClear();
+  exportLog.mockClear();
 });
 
 test('人员表单在新增和编辑时可以结构化克隆，保留零天月休', async () => {
@@ -44,4 +56,18 @@ test('主进程的异常能返回提交方，写入失败时不会自动重试',
   invoke.mockRejectedValueOnce(new Error('写入失败'));
   await expect(settingsService.updateSettings({ fontSize: 14 })).rejects.toThrow('写入失败');
   expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+test('日志导出 API 保留主进程返回结果', async () => {
+  await expect(systemService.exportLog()).resolves.toEqual({
+    success: true,
+    filePath: 'C:/temp/ban.log',
+    files: ['app.log'],
+  });
+  expect(exportLog).toHaveBeenCalledTimes(1);
+});
+
+test('日志为空时日志导出 API 保留 no-logs 状态', async () => {
+  exportLog.mockResolvedValueOnce({ success: false, reason: 'no-logs' });
+  await expect(systemService.exportLog()).resolves.toEqual({ success: false, reason: 'no-logs' });
 });
