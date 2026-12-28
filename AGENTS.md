@@ -8,14 +8,10 @@
 
 使用 `npm ci` 安装锁定依赖（本地试验依赖时可用 `npm install`）。
 
-- `npm run dev` — 启动 Vite 开发服务器。
-- `npm run dev:electron` — 运行 Electron 开发模式。
-- `npm run lint` / `npm run lint:fix` — 检查或自动修复 ESLint 问题。
-- `npm run type-check` 与 `npm run type-check:electron` — 检查前端与 Electron 类型。
-- `npm run build:desktop` — 类型检查并构建 `dist/` 与 `dist-electron/`。
-- `npm run build:all` — 刷新节假日数据，并生成 portable、NSIS、ZIP 等 Windows 安装包。
+- `npm run dev` 直接启动 Electron 开发模式。
+- `npm start` 打开交互菜单。上下键选择，回车执行，Esc 返回，Q 退出。
 
-项目没有独立的自动化测试套件；以 lint、两次类型检查以及相应构建作为基础验证手段。
+自动化使用 `npm start -- <任务名>` 执行同一套任务，`npm start -- --help` 可查看任务名。新任务统一维护在 `scripts/project-tasks.js`，`package.json` 只保留上述两个入口。
 
 ## 编码风格与命名约定
 
@@ -23,7 +19,7 @@
 
 ## 测试指南
 
-在 Web 与 Electron 模式下手动验证受影响的流程，尤其是排班拖拽、导入/导出、节假日处理与本地数据迁移。提交前运行 `npm run lint`、两次 type-check 命令，以及 `npm run build:desktop`。若涉及打包变更，还需运行 `npm run pack:dir` 或相应的发布命令。
+在 Web 渲染层与 Electron 桌面端手动验证受影响的流程，尤其是排班拖拽、导入/导出、节假日处理与本地数据迁移。提交前运行 `npm start -- test` 和 `npm start -- build:desktop`，后者包括 ESLint、前端和 Electron 类型检查。单独检查可运行 `npm start -- check`。涉及打包变更时运行 `npm start -- pack:dir` 或相应的发布任务。版本验收要求见 `docs/ACCEPTANCE.md`。
 
 ## 提交与 Pull Request 指南
 

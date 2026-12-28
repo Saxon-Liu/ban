@@ -26,15 +26,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Update builtin holidays
-        run: npm run holidays:update:strict
-
-      - name: Build release packages
+      - name: Refresh builtin holidays and build release packages
         env:
           APP_DEFAULT_PASSWORD: ${{ secrets.APP_DEFAULT_PASSWORD }}
           APP_RESET_CODE: ${{ secrets.APP_RESET_CODE }}
           RELEASE_OVERWRITE: '1'
-        run: npm run build:all
+        run: npm start -- build:all
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4

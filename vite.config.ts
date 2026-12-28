@@ -103,7 +103,7 @@ export default defineConfig(async ({ command, mode }) => {
       throw new Error(
         `[auth-config] 打包前安全配置未就绪：\n${authValidation.errors
           .map((err) => `  - ${err}`)
-          .join("\n")}\n请先运行 \`npm run check:auth-config\` 引导生成 .env.local，或在环境变量中配置 APP_DEFAULT_PASSWORD 和 APP_RESET_CODE。`
+          .join("\n")}\n请先运行 \`npm start -- check:auth-config\` 引导生成 .env.local，或在环境变量中配置 APP_DEFAULT_PASSWORD 和 APP_RESET_CODE。`
       );
     }
 

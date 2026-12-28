@@ -6,26 +6,8 @@
   "description": "班次排班管理桌面项目",
   "author": "Saxon Liu",
   "scripts": {
-    "dev": "vite --mode electron",
-    "dev:electron": "vite --mode electron",
-    "build": "npm run build:desktop",
-    "test": "vitest run",
-    "test:unit": "vitest run tests/unit",
-    "test:functional": "vitest run tests/functional",
-    "lint": "eslint . --ext .ts,.js,.vue",
-    "lint:fix": "eslint . --ext .ts,.js,.vue --fix",
-    "type-check": "vue-tsc --noEmit",
-    "type-check:electron": "tsc -p tsconfig.electron.json --noEmit",
-    "check:auth-config": "node scripts/check-auth-config.js",
-    "clean:release": "node scripts/clean-release.js",
-    "holidays:update": "node scripts/update-builtin-holidays.js",
-    "holidays:update:strict": "node scripts/update-builtin-holidays.js --strict",
-    "build:desktop": "npm run check:auth-config && npm run type-check && npm run type-check:electron && vite build --mode electron",
-    "build:portable": "npm run check:auth-config && npm run clean:release && npm run holidays:update && npm run build:desktop && electron-builder --config electron-builder.yml --win portable --publish never",
-    "build:setup": "npm run check:auth-config && npm run clean:release && npm run holidays:update && npm run build:desktop && electron-builder --config electron-builder.yml --win nsis --publish never",
-    "build:green": "npm run check:auth-config && npm run clean:release && npm run holidays:update && npm run build:desktop && electron-builder --config electron-builder.yml --win zip --publish never",
-    "build:all": "npm run check:auth-config && npm run clean:release && npm run holidays:update && npm run build:desktop && electron-builder --config electron-builder.yml --win portable nsis zip --publish never",
-    "pack:dir": "npm run check:auth-config && npm run clean:release && npm run holidays:update && npm run build:desktop && electron-builder --config electron-builder.yml --dir --publish never"
+    "start": "node scripts/project-menu.js",
+    "dev": "vite --mode electron"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
