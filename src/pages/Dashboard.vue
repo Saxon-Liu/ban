@@ -69,7 +69,7 @@ type LayoutMode = 'single-column' | 'two-column-tabs' | 'four-grid'
 
 const SINGLE_COLUMN_MAX_WIDTH = 1100
 const FOUR_GRID_MIN_WIDTH = 1440
-const FOUR_GRID_MIN_HEIGHT = 850
+const FOUR_GRID_MIN_HEIGHT = 1001
 
 const dashboardElement = ref<HTMLElement | null>(null)
 const peoplePage = ref<InstanceType<typeof PeoplePage> | null>(null);

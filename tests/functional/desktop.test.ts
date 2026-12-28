@@ -279,3 +279,47 @@ test('配置管理页提供日志导出入口，字体设置立即生效并在�
   await page.getByRole('tab', { name: '配置管理' }).click();
   await page.getByRole('button', { name: '导出日志' }).waitFor();
 }, 30000);
+
+test('高度1000时够宽显示双栏，超过1000且足够宽才进入四宫格', async () => {
+  const dashboard = page.locator('.dashboard-page');
+  await dashboard.evaluate((element) => {
+    Object.assign((element as HTMLElement).style, { width: '1100px', height: '1000px' });
+  });
+  const columns = page.locator('.dashboard-column-layout');
+  await columns.waitFor();
+  expect(await columns.locator('.dashboard-column').count()).toBe(2);
+
+  await dashboard.evaluate((element) => {
+    (element as HTMLElement).style.width = '1099px';
+  });
+  await page.locator('.dashboard-tabs-container').waitFor();
+
+  await dashboard.evaluate((element) => {
+    Object.assign((element as HTMLElement).style, { width: '1500px', height: '1000px' });
+  });
+  await columns.waitFor();
+
+  await dashboard.evaluate((element) => {
+    (element as HTMLElement).style.height = '1001px';
+  });
+  const grid = page.locator('.dashboard-grid');
+  await grid.waitFor();
+  expect(await grid.locator('.dashboard-grid-cell').count()).toBe(4);
+  const gridCells = await grid.locator('.dashboard-grid-cell').evaluateAll((elements) =>
+    elements.map((element) => {
+      const bounds = element.getBoundingClientRect();
+      return { width: bounds.width, height: bounds.height };
+    }),
+  );
+  expect(gridCells.every((cell) => cell.width > 0 && cell.height > 0)).toBe(true);
+
+  await dashboard.evaluate((element) => {
+    (element as HTMLElement).style.height = '1000px';
+  });
+  await columns.waitFor();
+
+  await dashboard.evaluate((element) => {
+    Object.assign((element as HTMLElement).style, { width: '100%', height: '100%' });
+  });
+  await page.locator('.dashboard-tabs-container, .dashboard-column-layout').waitFor();
+}, 15000);
