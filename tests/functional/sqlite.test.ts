@@ -16,6 +16,7 @@ import legacyArchivedPerson from '../fixtures/config-import/legacy-v1-archived-p
 import legacyMissingPerson from '../fixtures/config-import/legacy-v1-missing-person.json';
 import legacyMissingShift from '../fixtures/config-import/legacy-v1-missing-shift.json';
 import legacyWithSchedules from '../fixtures/config-import/legacy-v1-with-schedules.json';
+import legacyExport from '../fixtures/config-import/legacy-v1.3.1-export.json';
 
 const { people, shifts, schedules, extraRestConfigs } = repositories;
 const person = { name: '陈一', color: '#123456', baseRestDays: 8 };
@@ -323,6 +324,41 @@ test('旧版 v1 JSON 导入 SQLite 后保留人员、排班和补休配置', asy
     id: 'legacy-rest-config-101',
     extraRestDays: 2,
   });
+});
+
+test.each([
+  { replaceAllBeforeImport: false, importArchivedPeople: false },
+  { replaceAllBeforeImport: false, importArchivedPeople: true },
+  { replaceAllBeforeImport: true, importArchivedPeople: false },
+  { replaceAllBeforeImport: true, importArchivedPeople: true },
+])('导入 v1.3.1 实际导出的模拟备份，清空=$replaceAllBeforeImport，含归档=$importArchivedPeople', async (options) => {
+  const local = await people.create(person);
+  const localShift = await scheduleService.appendScheduleToCell({ ...day, personId: local.id });
+  assertImportPayload(legacyExport);
+  const { data, repairs } = validateImportData(legacyExport.data);
+  expect(repairs).toEqual([]);
+  await importConfiguration(data, options);
+  await reopen();
+
+  const [active, archived] = legacyExport.data.people;
+  const restored = await people.getAllIncludingArchived();
+  expect(restored.map((item) => item.id).sort()).toEqual([
+    active.id,
+    ...(options.importArchivedPeople ? [archived.id] : []),
+    ...(options.replaceAllBeforeImport ? [] : [local.id]),
+  ].sort());
+  if (options.importArchivedPeople) {
+    expect(restored.find((item) => item.id === archived.id)?.archivedAt).toBe(archived.archivedAt);
+  }
+  const expected = legacyExport.data.schedules.filter((item) =>
+    options.importArchivedPeople || item.personId === active.id,
+  );
+  expect(await schedules.getByMonth('2024-02')).toHaveLength(expected.length);
+  expect(await schedules.getByMonth('2024-02')).toEqual(expect.arrayContaining(expected));
+  expect(await schedules.getByMonth(month)).toEqual(options.replaceAllBeforeImport ? [] : [localShift]);
+  expect(await scheduleService.getUndo(month)).toBeNull();
+  expect(await shifts.getAll()).toMatchObject(legacyExport.data.shifts.map(({ id, name, isRest }) => ({ id, name, isRest })));
+  expect(await extraRestConfigs.getByYearAndMonth(2024, 2)).toMatchObject({ extraRestDays: 2 });
 });
 
 test('旧版已删除人员导入选项控制人员和历史排班恢复范围', async () => {

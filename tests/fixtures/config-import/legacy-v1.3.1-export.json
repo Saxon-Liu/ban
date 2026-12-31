@@ -1,0 +1,122 @@
+{
+  "version": "1.0",
+  "timestamp": "2026-12-31T01:26:29.260Z",
+  "data": {
+    "people": [
+      {
+        "id": "18462d7b-95ca-430f-a8bf-75ce730d5766",
+        "name": "模拟在岗甲",
+        "color": "#246890",
+        "baseRestDays": 8,
+        "archivedAt": null,
+        "order": 1,
+        "createdAt": "2026-12-31T01:26:29.253Z",
+        "updatedAt": "2026-12-31T01:26:29.253Z"
+      },
+      {
+        "id": "ca7ce667-a469-4ed9-860c-51584649e52b",
+        "name": "模拟归档乙",
+        "color": "#439265",
+        "baseRestDays": 6,
+        "archivedAt": "2026-12-31T01:26:29.257Z",
+        "order": 2,
+        "createdAt": "2026-12-31T01:26:29.254Z",
+        "updatedAt": "2026-12-31T01:26:29.258Z"
+      }
+    ],
+    "shifts": [
+      {
+        "id": "shift-default-morning",
+        "name": "早班",
+        "color": "#FF6B6B",
+        "isRest": false,
+        "order": 1,
+        "archivedAt": null,
+        "createdAt": "2026-12-31T01:26:29.249Z",
+        "updatedAt": "2026-12-31T01:26:29.249Z"
+      },
+      {
+        "id": "shift-default-normal",
+        "name": "正常班",
+        "color": "#45B7D1",
+        "isRest": false,
+        "order": 2,
+        "archivedAt": null,
+        "createdAt": "2026-12-31T01:26:29.250Z",
+        "updatedAt": "2026-12-31T01:26:29.250Z"
+      },
+      {
+        "id": "shift-default-afternoon",
+        "name": "下午班",
+        "color": "#4ECDC4",
+        "isRest": false,
+        "order": 3,
+        "archivedAt": null,
+        "createdAt": "2026-12-31T01:26:29.250Z",
+        "updatedAt": "2026-12-31T01:26:29.250Z"
+      },
+      {
+        "id": "shift-default-rest",
+        "name": "休",
+        "color": "#96CEB4",
+        "isRest": true,
+        "order": 4,
+        "archivedAt": null,
+        "createdAt": "2026-12-31T01:26:29.251Z",
+        "updatedAt": "2026-12-31T01:26:29.251Z"
+      },
+      {
+        "id": "9bb5b652-7bd1-430c-ace2-25c17789f805",
+        "name": "测试晚班",
+        "color": "#334455",
+        "isRest": false,
+        "order": 5,
+        "archivedAt": null,
+        "createdAt": "2026-12-31T01:26:29.252Z",
+        "updatedAt": "2026-12-31T01:26:29.252Z"
+      }
+    ],
+    "extraRestConfigs": [
+      {
+        "id": "060b4bfe-1042-4b10-94c4-9d08f4269393",
+        "year": 2024,
+        "month": 2,
+        "extraRestDays": 2,
+        "createdAt": "2026-12-31T01:26:29.254Z",
+        "updatedAt": "2026-12-31T01:26:29.254Z"
+      }
+    ],
+    "schedules": [
+      {
+        "id": "1fd8c158-2800-4afa-bb80-242641eaeab7",
+        "personId": "18462d7b-95ca-430f-a8bf-75ce730d5766",
+        "shiftId": "shift-default-rest",
+        "month": "2024-02",
+        "date": "2024-02-29",
+        "order": 1,
+        "createdAt": "2026-12-31T01:26:29.256Z",
+        "updatedAt": "2026-12-31T01:26:29.256Z"
+      },
+      {
+        "id": "28e43e19-d402-485a-be1f-498dd7f0eb72",
+        "personId": "18462d7b-95ca-430f-a8bf-75ce730d5766",
+        "shiftId": "9bb5b652-7bd1-430c-ace2-25c17789f805",
+        "month": "2024-02",
+        "date": "2024-02-28",
+        "order": 1,
+        "createdAt": "2026-12-31T01:26:29.255Z",
+        "updatedAt": "2026-12-31T01:26:29.255Z"
+      },
+      {
+        "id": "8876b17d-a046-4ad4-a745-141c140f18d2",
+        "personId": "ca7ce667-a469-4ed9-860c-51584649e52b",
+        "shiftId": "9bb5b652-7bd1-430c-ace2-25c17789f805",
+        "month": "2024-02",
+        "date": "2024-02-28",
+        "order": 2,
+        "createdAt": "2026-12-31T01:26:29.255Z",
+        "updatedAt": "2026-12-31T01:26:29.255Z"
+      }
+    ]
+  }
+}
