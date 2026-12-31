@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, rm, rmdir } from 'node:fs/promises';
 import { createServer as createNetServer } from 'node:net';
 import { resolve } from 'node:path';
@@ -9,6 +10,7 @@ let workspace: string;
 let server: ViteDevServer;
 let desktop: ElectronApplication;
 let page: Page;
+const loginPassword = randomUUID();
 
 async function getAvailablePort(): Promise<number> {
   return new Promise((resolvePort, reject) => {
@@ -66,8 +68,8 @@ beforeAll(async () => {
   expect(await desktop.evaluate(({ app }) => app.getPath('userData'))).toBe(profile);
   page = await desktop.firstWindow();
   page.setDefaultTimeout(12000);
-  await page.getByPlaceholder('请创建登录密码').fill('Test-only-1234');
-  await page.getByPlaceholder('请再次输入登录密码').fill('Test-only-1234');
+  await page.getByPlaceholder('请创建登录密码').fill(loginPassword);
+  await page.getByPlaceholder('请再次输入登录密码').fill(loginPassword);
   await page.getByRole('button', { name: '创建并进入' }).click();
   await page.locator('.aside-expand-btn').click();
   await page.getByText('基础配置', { exact: true }).click();
@@ -438,3 +440,30 @@ test('三档字号下配置弹窗、排班工具栏和人员日历在常见窗�
     }
   }
 }, 60000);
+
+test('取消重置密码后清空输入，重新打开默认设置新密码，原密码仍可登录', async () => {
+  await page.locator('.aside-bottom .el-button').click();
+  const forgot = page.getByRole('button', { name: '忘记密码？' });
+  const dialog = page.getByRole('dialog', { name: '重置登录密码' });
+  const code = dialog.getByPlaceholder('请输入恢复码');
+  const password = dialog.getByPlaceholder('请输入新密码');
+  await forgot.click();
+  await code.fill(randomUUID());
+  await password.fill(randomUUID());
+  await dialog.getByText('取消').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await forgot.click();
+  expect(await code.inputValue()).toBe('');
+  expect(await password.inputValue()).toBe('');
+  await dialog.getByText('下次登录时创建', { exact: true }).click();
+  await dialog.getByText('重置后需要重新创建登录密码，排班数据将保留。').waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await forgot.click();
+  await password.waitFor();
+  await dialog.getByText('取消').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await page.getByPlaceholder('请输入登录密码').fill(loginPassword);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await page.getByRole('menuitem', { name: '排班管理' }).waitFor();
+}, 30000);

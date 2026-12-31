@@ -3,7 +3,7 @@
     <div class="login-card">
       <h2 class="login-title">排班系统</h2>
       <p class="login-subtitle">
-        {{ authInitialized ? '请输入密钥登录' : '首次使用，请创建登录密码' }}
+        {{ authInitialized ? '请输入登录密码' : '首次使用，请创建登录密码' }}
       </p>
       <el-form
         ref="formRef"
@@ -17,7 +17,7 @@
           <el-input
             v-model="form.secretKey"
             type="password"
-            placeholder="请输入密钥"
+            placeholder="请输入登录密码"
             size="large"
             show-password
             :prefix-icon="Lock"
@@ -73,14 +73,19 @@
 
     <el-dialog
       v-model="showResetDialog"
-      title="忘记密码"
-      width="420px"
+      title="重置登录密码"
+      width="440px"
+      @closed="clearResetForm"
       :close-on-click-modal="false"
       :close-on-press-escape="!resetLoading"
       :show-close="!resetLoading"
     >
       <el-alert
-        title="请联系系统管理员获取恢复码"
+        :title="resetMode === 'custom'
+          ? '输入恢复码并设置新密码，排班数据将保留。'
+          : hasDefaultPassword
+            ? '重置后请使用默认密码登录，排班数据将保留。'
+            : '重置后需要重新创建登录密码，排班数据将保留。'"
         type="info"
         :closable="false"
         show-icon
@@ -101,12 +106,12 @@
             placeholder="请输入恢复码"
           />
         </el-form-item>
-        <el-form-item>
+        <el-form-item label="重置方式">
           <el-radio-group v-model="resetMode" @change="resetForm.customKey = ''">
-            <el-radio label="default">
-              {{ hasDefaultPassword ? '恢复为默认密码' : '清除密码后重新创建' }}
+            <el-radio value="custom">设置新密码</el-radio>
+            <el-radio value="default">
+              {{ hasDefaultPassword ? '恢复默认密码' : '下次登录时创建' }}
             </el-radio>
-            <el-radio label="custom">自定义新密码</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="resetMode === 'custom'" label="新密码" prop="customKey">
@@ -127,7 +132,7 @@
           :loading="resetLoading"
           @click="handleResetPassword"
         >
-          确定
+          确认重置
         </el-button>
       </template>
     </el-dialog>
@@ -159,11 +164,18 @@ const hasDefaultPassword = ref(false)
 
 const showResetDialog = ref(false)
 const resetFormRef = ref<FormInstance>()
-const resetMode = ref<'default' | 'custom'>('default')
+const resetMode = ref<'default' | 'custom'>('custom')
 const resetForm = reactive({
   resetCode: '',
   customKey: '',
 })
+
+const clearResetForm = () => {
+  resetForm.resetCode = ''
+  resetForm.customKey = ''
+  resetMode.value = 'custom'
+  resetFormRef.value?.clearValidate()
+}
 
 const resetRules: FormRules = {
   resetCode: [{ required: true, message: '请输入恢复码', trigger: 'blur' }],
@@ -246,10 +258,9 @@ const handleResetPassword = async () => {
     clearFailState()
 
     showResetDialog.value = false
-    resetForm.resetCode = ''
-    resetForm.customKey = ''
-    resetMode.value = 'default'
     form.secretKey = ''
+    form.setupPassword = ''
+    form.setupConfirm = ''
   } finally {
     resetLoading.value = false
   }
@@ -404,7 +415,7 @@ syncResetFailState()
 
 const rules: FormRules = {
   secretKey: [
-    { required: true, message: '请输入密钥', trigger: 'blur' }
+    { required: true, message: '请输入登录密码', trigger: 'blur' }
   ],
   setupPassword: [
     { required: true, message: '请创建登录密码', trigger: 'blur' },
@@ -479,7 +490,7 @@ const handleLogin = async () => {
         ElMessage.error('连续 5 次密码错误，请等待 30 秒后重试')
       } else {
         writeFailState(state)
-        ElMessage.error(`密钥错误，还剩余 ${5 - state.count} 次尝试机会`)
+        ElMessage.error(`密码错误，还剩余 ${5 - state.count} 次尝试机会`)
       }
       form.secretKey = ''
       return
