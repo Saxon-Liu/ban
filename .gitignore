@@ -41,3 +41,4 @@ vite.config.ts.timestamp-*
 *.blockmap
 builder-debug.yml
 builder-effective-config.yaml
+HANDOFF.md
