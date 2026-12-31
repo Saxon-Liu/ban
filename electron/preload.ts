@@ -211,6 +211,8 @@ const WHITELISTED_APP_ACTIONS = [
   'schedules.update',
   'schedules.delete',
   'schedules.batchUpdate',
+  'schedule.getUndo',
+  'schedule.undo',
   'schedule.assignShift',
   'schedule.appendToCell',
   'schedule.insertIntoCell',

@@ -344,6 +344,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "update:current-month", value: string): void;
+  (e: "schedules-changed"): void;
 }>();
 
 const SELECTED_PERSON_IDS_KEY = "person_calendar_selected_ids";
@@ -380,6 +381,8 @@ const {
   shiftMap,
   shifts,
 } = useScheduleViewData();
+
+watch(schedules, () => emit("schedules-changed"));
 const extraRestConfigs = ref<Map<string, ExtraRestConfig>>(new Map());
 const holidayDateMap = ref<Map<string, EffectiveHolidayEntry>>(new Map());
 const selectedPersonIds = ref<string[]>(getInitialSelectedPersonIds());
@@ -696,6 +699,7 @@ const assignShiftToPerson = async (
     }
     if (result.schedule) {
       mergeSchedules(result.schedule);
+      await setMonth(result.schedule.month);
     }
     ElMessage.success("排班成功");
   } catch (error: any) {
@@ -714,6 +718,7 @@ const removeSchedule = async (personId: string, date: string, shiftId: string) =
     );
     if (removed) {
       removeSchedulesByIds([removed.id]);
+      await setMonth(removed.month);
     }
     ElMessage.success("已删除排班");
   } catch (error) {
@@ -792,17 +797,18 @@ const isPersonClearing = (personId: string) => personClearingMap[personId] === t
 
 const handleClearPersonSchedules = async (person: Person) => {
   if (personClearingMap[person.id]) return;
-  if (!currentMonth.value) {
+  const month = currentMonth.value;
+  if (!month) {
     ElMessage.warning("请选择要清空的月份");
     return;
   }
 
   personClearingMap[person.id] = true;
   let clearError: unknown = null;
-  let clearResult: "empty" | "cleared" | null = null;
+  let clearedCount = 0;
   try {
     await ElMessageBox.confirm(
-      `确认 <strong style="color: var(--el-color-danger);">清空 ${person.name} 在 ${currentMonth.value} 的所有排班</strong>？<br/>此操作 <strong style="color: var(--el-color-danger);">不可恢复</strong>！`,
+      `确认 <strong style="color: var(--el-color-danger);">清空 ${person.name} 在 ${month} 的所有排班</strong>？<br/>此操作 <strong style="color: var(--el-color-danger);">不可恢复</strong>！`,
       "清空个人排班",
       {
         confirmButtonText: "确认清空",
@@ -821,21 +827,8 @@ const handleClearPersonSchedules = async (person: Person) => {
           instance.confirmButtonLoading = true;
           instance.confirmButtonText = "清空中...";
           try {
-            const personSchedules =
-              await repositories.schedules.getByPersonAndMonth(
-                person.id,
-                currentMonth.value!
-              );
-
-            if (personSchedules.length === 0) {
-              clearResult = "empty";
-            } else {
-              await scheduleService.clearPersonMonthSchedules(
-                person.id,
-                currentMonth.value!
-              );
-              clearResult = "cleared";
-            }
+            // 即使最后一条排班已删除，确认清空也要使该月的撤销记录失效。
+            clearedCount = await scheduleService.clearPersonMonthSchedules(person.id, month);
           } catch (error) {
             clearError = error;
           } finally {
@@ -856,17 +849,14 @@ const handleClearPersonSchedules = async (person: Person) => {
       throw clearError;
     }
 
-    if (clearResult === "empty") {
+    if (clearedCount === 0) {
+      emit("schedules-changed");
       ElMessage.info(`${person.name} 在当前月份暂无排班`);
       return;
     }
 
     schedules.value = schedules.value.filter(
-      (schedule) =>
-        !(
-          schedule.personId === person.id &&
-          schedule.month === currentMonth.value
-        )
+      (schedule) => schedule.personId !== person.id || schedule.month !== month
     );
 
     ElMessage.success(`已清空 ${person.name} 在当前月的排班`);

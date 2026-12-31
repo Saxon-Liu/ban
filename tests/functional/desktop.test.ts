@@ -265,7 +265,79 @@ test('在排班表拖入人员，再将整格排班拖到次日', async () => {
   await page.reload();
   await cells.nth(1).locator('.schedule-tag').getByText('测试拖拽').waitFor();
   expect(await cells.first().locator('.schedule-tag').count()).toBe(0);
+  const undo = page.getByRole('button', { name: '撤销', exact: true });
+  await expect.poll(() => undo.getAttribute('title')).toBe('撤销整格移动');
+  await page.getByRole('button', { name: '下一月' }).click();
+  await expect.poll(() => undo.isDisabled()).toBe(true);
+  await page.getByRole('button', { name: '上一月' }).click();
+  await undo.click();
+  await cells.first().locator('.schedule-tag').getByText('测试拖拽').waitFor();
+  expect(await cells.nth(1).locator('.schedule-tag').count()).toBe(0);
+  await expect.poll(() => undo.isDisabled()).toBe(true);
 }, 45000);
+
+async function seedPersonCalendar() {
+  await page.evaluate(async () => {
+    const api = window.electronAPI!;
+    const { id } = await api.invokeAppAction<{ id: string }>('people.create', {
+      name: '日历测试', color: '#123456', baseRestDays: 8,
+    });
+    localStorage.setItem('person_calendar_selected_ids', JSON.stringify([id]));
+    localStorage.setItem('schedule_last_viewed_month', '2028-02');
+    await api.invokeAppAction('schedule.assignShift', {
+      personId: id, date: '2028-02-10', shiftId: 'shift-default-morning',
+    });
+  });
+}
+
+async function openPersonCalendar() {
+  await seedPersonCalendar();
+  await page.getByRole('menuitem', { name: '排班管理' }).click();
+  await page.getByText('按人员', { exact: true }).click();
+  await page.locator('.calendar-card .shift-tag').first().waitFor();
+  return page.getByRole('button', { name: '撤销', exact: true });
+}
+
+test('人员日历删除最后一条排班后，取消清空保留撤销，确认清空使撤销失效', async () => {
+  const undo = await openPersonCalendar();
+  await page.locator('.calendar-card .shift-tag .el-tag__close').click();
+  await expect.poll(() => undo.getAttribute('title')).toBe('撤销删除排班');
+  const clear = page.getByRole('button', { name: '清空当月', exact: true });
+  const dialog = page.locator('.el-message-box');
+  await clear.click();
+  await dialog.getByText('取消').click();
+  await dialog.waitFor({ state: 'hidden' });
+  expect(await undo.isEnabled()).toBe(true);
+  await clear.click();
+  await dialog.getByText('确认清空').click();
+  await page.getByText('日历测试 在当前月份暂无排班').waitFor();
+  expect(await page.evaluate(() => window.electronAPI!.invokeAppAction('schedule.getUndo', '2028-02'))).toBeNull();
+  await expect.poll(() => undo.isDisabled()).toBe(true);
+}, 30000);
+
+test('人员日历跨月编辑时撤销跟随操作月份，原月排班仍可单独撤销', async () => {
+  const undo = await openPersonCalendar();
+  const card = page.locator('.calendar-card');
+  const march = card.locator('.calendar-date-cell').filter({ hasText: '03-01' }).first();
+  await march.click();
+  await page.locator('.quick-select').getByText('早班', { exact: true }).click();
+  await march.locator('.shift-tag').waitFor();
+  await expect.poll(() => card.locator('.person-meta__sub').textContent()).toBe('2028年03月');
+  await page.getByRole('button', { name: '上一月' }).click();
+  await expect.poll(() => card.locator('.person-meta__sub').textContent()).toBe('2028年02月');
+  await march.locator('.shift-tag .el-tag__close').click();
+  await expect.poll(() => card.locator('.person-meta__sub').textContent()).toBe('2028年03月');
+  await expect.poll(() => undo.getAttribute('title')).toBe('撤销删除排班');
+  await undo.click();
+  await march.locator('.shift-tag').waitFor();
+  await page.getByRole('button', { name: '上一月' }).click();
+  await expect.poll(() => card.locator('.person-meta__sub').textContent()).toBe('2028年02月');
+  const februaryShift = card.locator('.calendar-date-cell').filter({ hasText: '02-10' }).locator('.shift-tag');
+  await februaryShift.waitFor();
+  await undo.click();
+  await februaryShift.waitFor({ state: 'hidden' });
+  await march.locator('.shift-tag').waitFor();
+}, 30000);
 
 test('配置管理页提供日志导出入口，字体设置立即生效并在刷新后保留', async () => {
   await page.getByRole('tab', { name: '配置管理' }).click();

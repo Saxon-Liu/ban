@@ -496,6 +496,10 @@ export class SQLiteAppService {
         return this.deleteSchedule(String(args[0] || ''))
       case 'schedules.batchUpdate':
         return this.batchUpdateSchedules(args[0] as Array<{ id: string; data: UpdateSchedule }>)
+      case 'schedule.getUndo':
+        return this.getScheduleUndo(String(args[0] || ''))
+      case 'schedule.undo':
+        return this.undoSchedule(String(args[0] || ''), String(args[1] || ''))
       case 'schedule.assignShift':
         return this.assignShiftToPerson(args[0] as { personId: string; shiftId: string; date: string })
       case 'schedule.appendToCell':
@@ -1073,6 +1077,7 @@ export class SQLiteAppService {
         ...data,
         updatedAt: nowIso() as unknown as Date,
       }
+      if (next.archivedAt && !person.archivedAt) this.run('DELETE FROM undo_history')
       this.insertPerson(next)
       return next
     })
@@ -1083,6 +1088,7 @@ export class SQLiteAppService {
       const person = this.getPersonById(id)
       if (!person) throw new Error(`人员不存在: ${id}`)
       if (person.archivedAt) return true
+      this.run('DELETE FROM undo_history')
       const today = getDateString()
       this.run('DELETE FROM schedules WHERE person_id = ? AND date >= ?', [id, today])
       this.insertPerson({
@@ -1194,6 +1200,7 @@ export class SQLiteAppService {
       const shift = this.getShiftById(id)
       if (!shift) throw new Error(`班次不存在: ${id}`)
       const next = { ...shift, ...data, updatedAt: nowIso() as unknown as Date }
+      if (next.archivedAt && !shift.archivedAt) this.run('DELETE FROM undo_history')
       this.insertShift(next)
       return next
     })
@@ -1205,6 +1212,7 @@ export class SQLiteAppService {
       if (!shift) throw new Error(`班次不存在: ${id}`)
       if (shift.isRest) throw new Error('“休”不可删除')
       if (shift.archivedAt) return true
+      this.run('DELETE FROM undo_history')
       this.insertShift({
         ...shift,
         archivedAt: nowIso() as unknown as Date,
@@ -1337,8 +1345,75 @@ export class SQLiteAppService {
     return row ? this.toSchedule(row) : null
   }
 
-  createSchedule(data: CreateSchedule): Schedule {
+  private getScheduleUndo(month: string) {
+    return this.get<{ id: string; label: string }>(
+      'SELECT id, operation_type AS label FROM undo_history WHERE month = ?', [month]
+    )
+  }
+
+  // 只读取本次操作涉及的日期，只保留变化的记录。历史与排班在同一事务中提交。
+  private editSchedule<T>(month: string, dates: string[], label: string, edit: () => T): T {
+    const days = [...new Set(dates)]
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || days.some(date => date.slice(0, 7) !== month)) {
+      throw new Error('排班日期与当前月份不符，请刷新后重试')
+    }
+    const snapshot = () => days.flatMap(date => this.getSchedulesByDate(date))
+    const changes = (rows: Schedule[], other: Schedule[]) => {
+      const byId = new Map(other.map(row => [row.id, JSON.stringify(row)]))
+      return rows.filter(row => byId.get(row.id) !== JSON.stringify(row))
+    }
     return this.mutate(() => {
+      const before = snapshot()
+      const result = edit()
+      const after = snapshot()
+      const removed = changes(before, after)
+      const added = changes(after, before)
+      if (removed.length || added.length) {
+        this.run('DELETE FROM undo_history WHERE month = ?', [month])
+        this.run(
+          'INSERT INTO undo_history(id, month, operation_type, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          [generateId(), month, label, JSON.stringify(removed), JSON.stringify(added), nowIso()]
+        )
+      }
+      return result
+    })
+  }
+
+  private undoSchedule(month: string, id: string): void {
+    this.mutate(() => {
+      const entry = this.get<{ before_json: string; after_json: string }>(
+        'SELECT before_json, after_json FROM undo_history WHERE month = ? AND id = ?', [month, id]
+      )
+      if (!entry) throw new Error('撤销记录已更新，请刷新后重试')
+      const before: Schedule[] = JSON.parse(entry.before_json)
+      const after: Schedule[] = JSON.parse(entry.after_json)
+      for (const row of after) {
+        if (row.month !== month || JSON.stringify(this.getScheduleById(row.id)) !== JSON.stringify(row)) {
+          throw new Error('排班已变化，请刷新后重试')
+        }
+        this.run('DELETE FROM schedules WHERE id = ?', [row.id])
+      }
+      for (const row of before) {
+        if (row.month !== month || row.date.slice(0, 7) !== month || this.getScheduleById(row.id)) {
+          throw new Error('原排班无法恢复，请刷新后重试')
+        }
+        this.assertNoScheduleOnDate(row.personId, row.date)
+        this.insertSchedule(row)
+      }
+      this.run('DELETE FROM undo_history WHERE id = ?', [id])
+    })
+  }
+
+  // 配置恢复和直接写入仓库不属于排班页的可撤销操作。
+  private mutateWithoutHistory<T>(fn: () => T): T {
+    return this.mutate(() => {
+      this.run('DELETE FROM undo_history')
+      return fn()
+    })
+  }
+
+  createSchedule(data: CreateSchedule): Schedule {
+    return this.mutateWithoutHistory(() => {
       this.assertActiveSchedulingEntities(data.personId, data.shiftId)
       this.assertNoScheduleOnDate(data.personId, data.date)
       const schedule: Schedule = {
@@ -1354,7 +1429,7 @@ export class SQLiteAppService {
   }
 
   batchCreateSchedules(data: CreateSchedule[]): Schedule[] {
-    return this.mutate(() => data.map((item) => {
+    return this.mutateWithoutHistory(() => data.map((item) => {
       this.assertActiveSchedulingEntities(item.personId, item.shiftId)
       this.assertNoScheduleOnDate(item.personId, item.date)
       const schedule: Schedule = {
@@ -1387,7 +1462,7 @@ export class SQLiteAppService {
   }
 
   updateSchedule(id: string, data: UpdateSchedule): Schedule {
-    return this.mutate(() => {
+    return this.mutateWithoutHistory(() => {
       const schedule = this.getScheduleById(id)
       if (!schedule) throw new Error(`排班记录不存在: ${id}`)
       const next = { ...schedule, ...data, updatedAt: nowIso() as unknown as Date }
@@ -1399,14 +1474,14 @@ export class SQLiteAppService {
   }
 
   deleteSchedule(id: string): boolean {
-    return this.mutate(() => {
+    return this.mutateWithoutHistory(() => {
       this.run('DELETE FROM schedules WHERE id = ?', [id])
       return true
     })
   }
 
   batchUpdateSchedules(updates: Array<{ id: string; data: UpdateSchedule }>): Schedule[] {
-    return this.mutate(() => updates.map(({ id, data }) => {
+    return this.mutateWithoutHistory(() => updates.map(({ id, data }) => {
       const schedule = this.getScheduleById(id)
       if (!schedule) throw new Error(`排班记录不存在: ${id}`)
       const next = { ...schedule, ...data, updatedAt: nowIso() as unknown as Date }
@@ -1438,7 +1513,7 @@ export class SQLiteAppService {
   }
 
   assignShiftToPerson(params: { personId: string; shiftId: string; date: string }) {
-    return this.mutate(() => {
+    return this.editSchedule(params.date.slice(0, 7), [params.date], '新增排班', () => {
       const { personId, shiftId, date } = params
       this.assertActiveSchedulingEntities(personId, shiftId)
       const existingSchedules = this.getSchedulesByPersonAndDate(personId, date)
@@ -1471,7 +1546,7 @@ export class SQLiteAppService {
   }
 
   removeScheduleByIdentity(personId: string, date: string, shiftId: string): Schedule | null {
-    return this.mutate(() => {
+    return this.editSchedule(date.slice(0, 7), [date], '删除排班', () => {
       this.assertActiveSchedulingEntities(personId, shiftId)
       const row = this.get<AnyRecord>(
         'SELECT * FROM schedules WHERE person_id = ? AND date = ? AND shift_id = ?',
@@ -1489,6 +1564,7 @@ export class SQLiteAppService {
       const count = Number(
         this.get<{ count: number }>('SELECT COUNT(*) AS count FROM schedules WHERE month = ?', [month])?.count || 0
       )
+      this.run('DELETE FROM undo_history WHERE month = ?', [month])
       if (count > 0) {
         this.run('DELETE FROM schedules WHERE month = ?', [month])
       }
@@ -1504,6 +1580,7 @@ export class SQLiteAppService {
           [personId, month]
         )?.count || 0
       )
+      this.run('DELETE FROM undo_history WHERE month = ?', [month])
       if (count > 0) {
         this.run('DELETE FROM schedules WHERE person_id = ? AND month = ?', [personId, month])
       }
@@ -1512,7 +1589,7 @@ export class SQLiteAppService {
   }
 
   appendScheduleToCell(params: { personId: string; shiftId: string; date: string; month: string }): Schedule {
-    return this.mutate(() => {
+    return this.editSchedule(params.month, [params.date], '新增排班', () => {
       const { personId, shiftId, date, month } = params
       this.assertActiveSchedulingEntities(personId, shiftId)
       this.assertNoScheduleOnDate(personId, date)
@@ -1532,7 +1609,7 @@ export class SQLiteAppService {
   }
 
   insertScheduleIntoCell(params: { personId: string; shiftId: string; date: string; month: string; targetIndex: number }) {
-    return this.mutate(() => {
+    return this.editSchedule(params.month, [params.date], '插入排班', () => {
       const { personId, shiftId, date, month, targetIndex } = params
       this.assertActiveSchedulingEntities(personId, shiftId)
       this.assertNoScheduleOnDate(personId, date)
@@ -1561,23 +1638,27 @@ export class SQLiteAppService {
   }
 
   reorderSchedulesInCell(params: { personId: string; date: string; shiftId: string; targetIndex: number; schedules: Schedule[] }): Schedule[] | null {
-    const { personId, date, shiftId, targetIndex, schedules } = params
-    const cellList = getSchedulesForCell(schedules, date, shiftId)
+    const { personId, date, shiftId, targetIndex } = params
+    const cellList = getSchedulesForCell(this.getSchedulesByDate(date), date, shiftId)
     const fromIndex = cellList.findIndex((schedule) => schedule.personId === personId)
     if (fromIndex < 0 || targetIndex < 0) return null
     const reordered = [...cellList]
     const [moved] = reordered.splice(fromIndex, 1)
     reordered.splice(targetIndex, 0, moved)
-    return this.batchUpdateSchedules(
-      reordered.map((schedule, index) => ({
-        id: schedule.id,
-        data: { order: index + 1 },
-      }))
-    )
+    if (reordered.every((row, index) => row.id === cellList[index].id)) return null
+    return this.editSchedule(date.slice(0, 7), [date], '调整顺序', () => {
+      const updatedAt = nowIso() as unknown as Date
+      return reordered.map((schedule, index) => {
+        this.assertActiveSchedulingEntities(schedule.personId, shiftId)
+        const updated = { ...schedule, order: index + 1, updatedAt }
+        this.insertSchedule(updated)
+        return updated
+      })
+    })
   }
 
   moveScheduleToCell(params: { personId: string; sourceDate: string; sourceShiftId: string; targetDate: string; targetShiftId: string; month: string; targetIndex: number }) {
-    return this.mutate(() => {
+    return this.editSchedule(params.month, [params.sourceDate, params.targetDate], '移动排班', () => {
       const { personId, sourceDate, sourceShiftId, targetDate, targetShiftId, month, targetIndex } = params
       this.assertActiveSchedulingEntities(personId, sourceShiftId)
       this.assertActiveSchedulingEntities(personId, targetShiftId)
@@ -1620,7 +1701,7 @@ export class SQLiteAppService {
   }
 
   transferCellSchedules(params: { sourceDate: string; sourceShiftId: string; targetDate: string; targetShiftId: string; month: string; schedules: Schedule[]; mode: 'copy' | 'move' }) {
-    return this.mutate(() => {
+    return this.editSchedule(params.month, [params.sourceDate, params.targetDate], params.mode === 'copy' ? '整格复制' : '整格移动', () => {
       const { sourceDate, sourceShiftId, targetDate, targetShiftId, month, schedules, mode } = params
       const sourceSchedules = getSchedulesForCell(schedules, sourceDate, sourceShiftId)
       if (sourceSchedules.length === 0) {
@@ -1948,7 +2029,7 @@ export class SQLiteAppService {
   importConfiguration(rawData: ImportedConfigData, options: ImportOptions): void {
     assertImportPayload({ data: rawData });
     const { data } = validateImportData(rawData);
-    this.mutate(() => {
+    this.mutateWithoutHistory(() => {
       if (options.replaceAllBeforeImport) {
         this.run('DELETE FROM schedules')
         this.run('DELETE FROM people')
@@ -2035,7 +2116,7 @@ export class SQLiteAppService {
   }
 
   reinitialize(options: { resetPassword?: boolean } = {}) {
-    this.mutate(() => {
+    this.mutateWithoutHistory(() => {
       this.run('DELETE FROM schedules')
       this.run('DELETE FROM people')
       this.run('DELETE FROM extra_rest_configs')

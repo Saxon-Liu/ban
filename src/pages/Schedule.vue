@@ -17,6 +17,7 @@
                 circle
                 size="small"
                 :icon="ArrowLeft"
+                aria-label="上一月"
                 @click="jumpToMonth(-1)"
                 style="margin-right: 10px"
               />
@@ -38,9 +39,19 @@
                 circle
                 size="small"
                 :icon="ArrowRight"
+                aria-label="下一月"
                 @click="jumpToMonth(1)"
               />
             </el-tooltip>
+            <el-button
+              :icon="RefreshLeft"
+              :title="undoEntry ? '撤销' + undoEntry.label : '本月暂无可撤销的操作'"
+              :disabled="!undoEntry || clearingSchedules || undoing"
+              :loading="undoing"
+              @click="handleUndo"
+            >
+              撤销
+            </el-button>
             <el-button
               type="primary"
               @click="handleExport"
@@ -57,7 +68,8 @@
                 type="danger"
                 plain
                 @click="handleClearCurrentMonth"
-                :disabled="clearingSchedules"
+                aria-label="清空当月排班"
+                :disabled="clearingSchedules || undoing"
                 :icon="Delete"
               >
               </el-button>
@@ -72,6 +84,7 @@
           key="table"
           :current-month="currentMonth"
           @update:current-month="handleMonthChange"
+          @schedules-changed="refreshUndo"
         />
         <PersonCalendarView
           v-else
@@ -79,6 +92,7 @@
           key="person"
           :current-month="currentMonth"
           @update:current-month="handleMonthChange"
+          @schedules-changed="refreshUndo"
         />
       </transition>
     </el-card>
@@ -86,9 +100,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
+  RefreshLeft,
   Download,
   Delete,
   ArrowLeft,
@@ -132,6 +147,46 @@ const exportLoading = ref(false);
 const clearingSchedules = ref(false);
 
 const isTableView = computed(() => activeView.value === "table");
+
+const undoEntry = ref<Awaited<ReturnType<typeof scheduleService.getUndo>>>(null);
+const undoing = ref(false);
+let undoRequest = 0;
+
+const refreshUndo = async () => {
+  const request = ++undoRequest;
+  const month = currentMonth.value;
+  undoEntry.value = null;
+  if (!month) return;
+  try {
+    const entry = await scheduleService.getUndo(month);
+    if (request === undoRequest && month === currentMonth.value) undoEntry.value = entry;
+  } catch (error) {
+    console.error("读取撤销记录失败", error);
+  }
+};
+
+watch(currentMonth, refreshUndo, { immediate: true });
+
+const handleUndo = async () => {
+  const month = currentMonth.value;
+  const entry = undoEntry.value;
+  if (!month || !entry || undoing.value || clearingSchedules.value) return;
+
+  undoing.value = true;
+  try {
+    await scheduleService.undo(month, entry.id);
+    if (month === currentMonth.value) {
+      await Promise.all([tableViewRef.value?.loadData?.(), personViewRef.value?.loadData?.()]);
+    }
+    ElMessage.success("已撤销" + entry.label);
+  } catch (error) {
+    console.error("撤销排班失败", error);
+    ElMessage.error("撤销失败，请刷新后重试");
+  } finally {
+    await refreshUndo();
+    undoing.value = false;
+  }
+};
 
 const handleMonthChange = async (val: string | null) => {
   if (!val) return;
@@ -240,6 +295,7 @@ const handleClearCurrentMonth = async () => {
       throw clearError;
     }
 
+    await refreshUndo();
     if (clearedCount === 0) {
       ElMessage.info("当前月份暂无排班数据");
       return;
@@ -266,11 +322,13 @@ const handleClearCurrentMonth = async () => {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  min-width: 800px;
+  min-width: 0;
 
   .page-header {
     display: flex;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
     align-items: center;
     .header-title {
       display: flex;
@@ -281,7 +339,8 @@ const handleClearCurrentMonth = async () => {
 
   .header-actions {
     display: flex;
-    // gap: 10px;
+    flex-wrap: wrap;
+    row-gap: 8px;
     align-items: center;
   }
 }

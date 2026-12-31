@@ -220,6 +220,8 @@ export const repositories = {
 }
 
 export const scheduleService = {
+  getUndo: (month: string) => invokeApp<{ id: string; label: string } | null>('schedule.getUndo', month),
+  undo: (month: string, id: string) => invokeApp<void>('schedule.undo', month, id),
   assignShiftToPerson: (params: { personId: string; shiftId: string; date: string }) =>
     invokeApp<AssignShiftResult>('schedule.assignShift', params),
   appendScheduleToCell: (params: { personId: string; shiftId: string; date: string; month: string }) =>

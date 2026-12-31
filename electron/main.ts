@@ -496,7 +496,14 @@ class AppManager {
       return { success: true }
     })
     ipcMain.handle('appInvoke', async (_event, action: string, ...args: unknown[]) => {
-      return getAppService().invoke(action, args)
+      try {
+        return await getAppService().invoke(action, args)
+      } catch (error) {
+        if (action === 'schedule.undo') {
+          errorLogger.error('撤销排班失败', { message: error instanceof Error ? error.message : '未知错误' })
+        }
+        throw error
+      }
     })
     ipcMain.handle('logRenderer', async (_event, payload) => {
       const normalizedPayload = this.normalizeRendererLogPayload(payload)

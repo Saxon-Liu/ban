@@ -448,6 +448,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "update:current-month", value: string): void;
+  (e: "schedules-changed"): void;
 }>();
 
 // 响应式数据
@@ -468,6 +469,8 @@ const {
   shifts,
   visibleShifts,
 } = useScheduleViewData();
+
+watch(schedules, () => emit("schedules-changed"));
 const showScheduleDetail = ref(false);
 const showScheduleAudit = ref(false);
 const selectedDate = ref("");

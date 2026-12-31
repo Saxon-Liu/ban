@@ -189,6 +189,103 @@ test.each(['copy', 'move'] as const)('整格 %s 跳过冲突，保留冲突人�
   expect(await schedules.getByDate(targetDate)).toHaveLength(2);
   expect(await schedules.getByDate(day.date)).toHaveLength(mode === 'copy' ? 2 : 1);
   expect(await schedules.getByPersonAndDate(b.id, day.date)).toBeTruthy();
+  await undoLast();
+  expect(await schedules.getAll()).toEqual(expect.arrayContaining(params.schedules));
+  expect(await schedules.getAll()).toHaveLength(params.schedules.length);
+});
+
+async function undoLast() {
+  const entry = await scheduleService.getUndo(month);
+  expect(entry).toBeTruthy();
+  await scheduleService.undo(month, entry!.id);
+  expect(await scheduleService.getUndo(month)).toBeNull();
+}
+
+test('新增和删除可撤销，重复操作、日期冲突和失效请求不覆盖最新记录', async () => {
+  const { id: personId } = await people.create(person);
+  const input = { ...day, personId };
+  const { schedule } = await scheduleService.assignShiftToPerson(input);
+  const first = await scheduleService.getUndo(month);
+  await scheduleService.assignShiftToPerson(input);
+  await expect(scheduleService.assignShiftToPerson({ ...input, shiftId: rest })).rejects.toThrow();
+  expect(await scheduleService.getUndo(month)).toEqual(first);
+  await scheduleService.removeScheduleByIdentity(personId, day.date, day.shiftId);
+  await expect(scheduleService.undo(month, first!.id)).rejects.toThrow('撤销记录已更新');
+  expect(await schedules.getAll()).toEqual([]);
+  await reopen();
+  await undoLast();
+  expect(await schedules.getAll()).toEqual([schedule]);
+  await scheduleService.appendScheduleToCell({ ...input, date: '2028-02-29' });
+  await undoLast();
+  expect(await schedules.getAll()).toEqual([schedule]);
+});
+
+test('撤销插入、排序、单人移动后还原两格顺序、编号和时间', async () => {
+  const [a, b, c] = await people.batchCreate([person, { ...person, name: '小李' }, { ...person, name: '小张' }]);
+  const targetDate = '2028-02-29';
+  const original = await schedules.batchCreate([
+    { ...day, personId: a.id, order: 1 }, { ...day, personId: b.id, order: 2 },
+    { ...day, date: targetDate, personId: c.id, order: 1 },
+  ]);
+  const restore = async () => {
+    await undoLast();
+    expect(await schedules.getAll()).toHaveLength(original.length);
+    expect(await schedules.getAll()).toEqual(expect.arrayContaining(original));
+  };
+  await scheduleService.insertScheduleIntoCell({ ...day, personId: c.id, targetIndex: 0 });
+  await restore();
+  await scheduleService.reorderSchedulesInCell({ ...day, personId: b.id, targetIndex: 0, schedules: original });
+  await restore();
+  await scheduleService.moveScheduleToCell({
+    personId: b.id, sourceShiftId: day.shiftId, sourceDate: day.date,
+    targetDate, targetShiftId: day.shiftId, month, targetIndex: 0,
+  });
+  await restore();
+});
+
+test('每月独立撤销，不允许跨月操作，清空一个月不影响其他月份', async () => {
+  const { id: personId } = await people.create(person);
+  const other = '2028-03';
+  await scheduleService.assignShiftToPerson({ ...day, personId });
+  const first = await scheduleService.getUndo(month);
+  await scheduleService.assignShiftToPerson({ ...day, personId, date: '2028-03-01' });
+  await expect(scheduleService.undo(other, first!.id)).rejects.toThrow();
+  await expect(scheduleService.appendScheduleToCell({ ...day, personId, date: '2028-03-02' })).rejects.toThrow();
+  await scheduleService.clearMonthSchedules(other);
+  expect(await scheduleService.getUndo(other)).toBeNull();
+  expect(await scheduleService.getUndo(month)).toEqual(first);
+  await undoLast();
+  expect(await schedules.getAll()).toEqual([]);
+});
+
+test('撤销落盘失败后，内存与重启后的数据库保留原操作，可再次撤销', async () => {
+  const { id: personId } = await people.create(person);
+  const added = await scheduleService.appendScheduleToCell({ ...day, personId });
+  const entry = await scheduleService.getUndo(month);
+  const blocked = dbFile + '.tmp';
+  await mkdir(blocked);
+  await expect(scheduleService.undo(month, entry!.id)).rejects.toThrow();
+  expect(await schedules.getAll()).toEqual([added]);
+  expect(await scheduleService.getUndo(month)).toEqual(entry);
+  await rmdir(blocked);
+  await reopen();
+  expect(await schedules.getAll()).toEqual([added]);
+  await undoLast();
+  expect(await schedules.getAll()).toEqual([]);
+});
+
+test.each(['person', 'shift', 'import', 'reset', 'clear'] as const)('%s 操作后清理过期撤销记录', async (mode) => {
+  const { id: personId } = await people.create(person);
+  await scheduleService.assignShiftToPerson({ ...day, personId });
+  expect(await scheduleService.getUndo(month)).toBeTruthy();
+  if (mode === 'person') await people.delete(personId);
+  if (mode === 'shift') await shifts.delete(day.shiftId);
+  if (mode === 'import') await importConfiguration({ people: [], shifts: [] }, {
+    importArchivedPeople: true, replaceAllBeforeImport: false,
+  });
+  if (mode === 'reset') app.reinitialize();
+  if (mode === 'clear') await scheduleService.clearPersonMonthSchedules(personId, month);
+  expect(await scheduleService.getUndo(month)).toBeNull();
 });
 
 test('配置 JSON 备份清空再恢复，保留人员、班次、补休和排班', async () => {
