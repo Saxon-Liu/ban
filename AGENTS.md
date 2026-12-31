@@ -9,9 +9,9 @@
 使用 `npm ci` 安装锁定依赖（本地试验依赖时可用 `npm install`）。
 
 - `npm run dev` 直接启动 Electron 开发模式。
-- `npm start` 打开交互菜单。上下键选择，回车执行，Esc 返回，Q 退出。
+- `npm run menu` 打开交互菜单。上下键或数字键定位，右键进入分类，回车确认，左键或 Esc 返回，Q 退出。
 
-自动化使用 `npm start -- <任务名>` 执行同一套任务，`npm start -- --help` 可查看任务名。新任务统一维护在 `scripts/project-tasks.js`，`package.json` 只保留上述两个入口。
+自动化使用 `npm run menu -- <任务名>` 执行同一套任务，`npm run menu -- --help` 可查看任务名。新任务统一维护在 `scripts/project-tasks.js`，`package.json` 只保留上述两个入口。
 
 ## 编码风格与命名约定
 
@@ -19,7 +19,7 @@
 
 ## 测试指南
 
-在 Web 渲染层与 Electron 桌面端手动验证受影响的流程，尤其是排班拖拽、导入/导出、节假日处理与本地数据迁移。提交前运行 `npm start -- test` 和 `npm start -- build:desktop`，后者包括 ESLint、前端和 Electron 类型检查。单独检查可运行 `npm start -- check`。涉及打包变更时运行 `npm start -- pack:dir` 或相应的发布任务。版本验收要求见 `docs/ACCEPTANCE.md`。
+在 Web 渲染层与 Electron 桌面端手动验证受影响的流程，尤其是排班拖拽、导入/导出、节假日处理与本地数据迁移。提交前运行 `npm run menu -- test` 和 `npm run menu -- build:desktop`，后者包括 ESLint、前端和 Electron 类型检查。单独检查可运行 `npm run menu -- check`。涉及打包变更时运行 `npm run menu -- pack:dir` 或相应的发布任务。版本验收要求见 `docs/ACCEPTANCE.md`。
 
 ## 提交与 Pull Request 指南
 

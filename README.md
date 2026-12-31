@@ -225,7 +225,10 @@ npm install
 ### 开发与打包
 
 - `npm run dev` 直接启动 Electron 开发模式。
-- `npm start` 打开菜单，按 ↑ ↓ 选择，按 Enter 执行，按 Esc 返回，按 Q 退出。测试、代码检查、构建与打包、维护各有子菜单。
+- `npm run menu` 打开项目任务菜单，选择测试、代码检查、构建与打包或维护。
+- `npm run menu -- --help` 查看全部任务名。可直接运行 `npm run menu -- test` 或 `npm run menu -- build:desktop`。
+
+菜单内按 ↑ ↓ 或数字键定位，按 → 进入分类，按 Enter 确认，按 ← 或 Esc 返回，按 Q 退出。选中任务时可以看到对应命令。任务结束后按 Enter 回到原选项。
 
 选择“打包并启动本地测试副本”可在仓库旁的 `ban-test/<版本>/<时间>/win-unpacked` 启动独立副本。以后双击其中的 `启动本地测试.cmd`，可继续使用该副本的测试数据。
 

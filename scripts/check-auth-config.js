@@ -138,7 +138,7 @@ function printNonInteractiveError(validation) {
   }
   console.error('');
   console.error('处理方式：');
-  console.error(`  1. 本地打包：在交互式终端运行 \`npm start -- check:auth-config\` 引导生成 ${ENV_LOCAL_FILENAME}，或参考 .env.example 手动创建 ${ENV_LOCAL_FILENAME}。`);
+  console.error(`  1. 本地打包：在交互式终端运行 \`npm run menu -- check:auth-config\` 引导生成 ${ENV_LOCAL_FILENAME}，或参考 .env.example 手动创建 ${ENV_LOCAL_FILENAME}。`);
   console.error(`  2. CI / GitHub Actions：在仓库 Secrets 中配置 ${DEFAULT_PASSWORD_KEY} 和 ${RESET_CODE_KEY} 并传入构建环境变量。`);
 }
 

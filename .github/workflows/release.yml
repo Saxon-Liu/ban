@@ -31,7 +31,7 @@ jobs:
           APP_DEFAULT_PASSWORD: ${{ secrets.APP_DEFAULT_PASSWORD }}
           APP_RESET_CODE: ${{ secrets.APP_RESET_CODE }}
           RELEASE_OVERWRITE: '1'
-        run: npm start -- build:all
+        run: npm run menu -- build:all
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4

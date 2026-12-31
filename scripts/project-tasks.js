@@ -79,14 +79,16 @@ const menu = [
 ];
 
 function runTask(task) {
-  for (const args of task.steps) {
-    console.log('运行', path.basename(args[0]), ...args.slice(1));
+  for (const [index, args] of task.steps.entries()) {
+    const command = args[0] === builder ? 'electron-builder' : path.basename(args[0], '.js');
+    const progress = task.steps.length > 1 ? `[${index + 1}/${task.steps.length}]` : '运行';
+    console.log(progress, command, ...args.slice(1));
     const result = spawnSync(process.execPath, args, {
       cwd: path.resolve(__dirname, '..'),
       stdio: 'inherit',
     });
     if (result.error) console.error(result.error.message);
-    if (result.status !== 0) return result.status ?? 1;
+    if (result.status !== 0) return result.status ?? (result.signal === 'SIGINT' ? 130 : 1);
   }
   return 0;
 }

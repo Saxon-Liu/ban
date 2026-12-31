@@ -6,7 +6,7 @@
   "description": "班次排班管理桌面项目",
   "author": "Saxon Liu",
   "scripts": {
-    "start": "node scripts/project-menu.js",
+    "menu": "node scripts/project-menu.js",
     "dev": "vite --mode electron"
   },
   "dependencies": {
