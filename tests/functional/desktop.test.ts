@@ -395,3 +395,46 @@ test('高度1000时够宽显示双栏，超过1000且足够宽才进入四宫格
   });
   await page.locator('.dashboard-tabs-container, .dashboard-column-layout').waitFor();
 }, 15000);
+
+async function checkControlsFit(selector: string) {
+  await page.locator(selector).first().waitFor();
+  const clipped = await page.locator(selector).evaluateAll((elements) =>
+    elements.filter((element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && (rect.left < -1 || rect.right > innerWidth + 1 ||
+        element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1);
+    }).map((element) => [element.className, element.textContent?.trim().slice(0, 16)]),
+  );
+  expect(clipped).toEqual([]);
+}
+
+test('三档字号下配置弹窗、排班工具栏和人员日历在常见窗口宽度内可用', async () => {
+  await seedPersonCalendar();
+  for (const width of [1100, 1366]) {
+    await desktop.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 768), width);
+    for (const [size, label, px] of [['small', '小', 13], ['standard', '标准', 14], ['large', '大', 16]] as const) {
+      await page.getByRole('menuitem', { name: '基础配置' }).click();
+      await page.getByRole('tab', { name: '配置管理' }).click();
+      await page.getByText(label, { exact: true }).click();
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.fontSize)).toBe(size);
+      await page.getByRole('button', { name: '修改密码' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByText('确定').waitFor();
+      await checkControlsFit('.el-dialog__footer .el-button');
+      await dialog.getByText('取消').click();
+      await dialog.waitFor({ state: 'hidden' });
+      await page.getByRole('menuitem', { name: '排班管理' }).click();
+      const fontSize = (selector: string) => page.locator(selector).first()
+        .evaluate((element) => getComputedStyle(element).fontSize);
+      expect(await fontSize('.person-tag .person-name')).toBe(px + 'px');
+      expect(await fontSize('.schedule-cell .schedule-tag')).toBe((px - 3) + 'px');
+      await checkControlsFit('.page-header .el-button, .page-header .el-radio-button__inner');
+      await page.getByText('按人员', { exact: true }).click();
+      await page.locator('.calendar-card').getByText('日历测试').waitFor();
+      expect(await fontSize('.calendar-card__header .person-name')).toBe((px + 2) + 'px');
+      await checkControlsFit('.calendar-card__header .el-button, .calendar-card__header .el-tag');
+      await checkControlsFit('.calendar-card .shift-tag');
+      await checkControlsFit('.page-header .el-button');
+    }
+  }
+}, 60000);

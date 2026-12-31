@@ -219,6 +219,11 @@ html[data-font-size="large"] {
   --app-font-size: 16px;
 }
 
+html[data-font-size] {
+  --el-font-size-base: var(--app-font-size);
+  --el-font-size-small: calc(var(--app-font-size) - 1px);
+}
+
 body,
 #app {
   font-size: var(--app-font-size, 14px);

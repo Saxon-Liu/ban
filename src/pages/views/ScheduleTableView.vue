@@ -1983,10 +1983,11 @@ defineExpose({
   --schedule-holiday-color: var(--el-color-primary);
   --schedule-transfer-workday-color: var(--el-color-danger);
   --schedule-weekend-color: #14b8a6;
-  --schedule-tag-height: 20px;
+  --schedule-tag-font-size: calc(var(--app-font-size, 14px) - 3px);
+  --schedule-tag-height: calc(var(--app-font-size, 14px) + 6px);
   --schedule-tag-row-gap: 2px;
-  // 最多显示 3 行排班标签：20px * 3 + 2px * 2
-  --schedule-tags-max-height: 64px;
+  // 标签与占位层使用相同尺寸，最多显示三行。
+  --schedule-tags-max-height: calc(var(--schedule-tag-height) * 3 + var(--schedule-tag-row-gap) * 2);
 
   height: 100%;
 
@@ -2074,18 +2075,19 @@ defineExpose({
   }
 
   .person-name {
-    font-size: 14px;
+    overflow-wrap: anywhere;
+    font-size: var(--app-font-size, 14px);
     font-weight: 500;
     color: var(--el-text-color-primary);
   }
 
   .person-base-rest {
-    font-size: 12px;
+    font-size: calc(var(--app-font-size, 14px) - 2px);
     color: var(--el-text-color-secondary);
   }
 
   .person-rest-days {
-    font-size: 12px;
+    font-size: calc(var(--app-font-size, 14px) - 2px);
     color: var(--el-color-success);
 
     &.over-rest {
@@ -2139,7 +2141,7 @@ defineExpose({
     }
 
     :deep(.schedule-tag) {
-      --el-tag-font-size: 11px;
+      --el-tag-font-size: var(--schedule-tag-font-size);
       --el-icon-size: 12px;
       flex: 0 0 auto;
       height: var(--schedule-tag-height);
@@ -2257,7 +2259,7 @@ defineExpose({
   }
 
   .date {
-    font-size: 13px;
+    font-size: calc(var(--app-font-size, 14px) - 1px);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     color: var(--el-text-color-primary);
@@ -2265,7 +2267,7 @@ defineExpose({
   }
 
   .weekday {
-    font-size: 12px;
+    font-size: calc(var(--app-font-size, 14px) - 2px);
     color: var(--el-text-color-secondary);
     margin-top: 0;
     white-space: nowrap;
@@ -2326,8 +2328,8 @@ defineExpose({
     box-sizing: border-box;
     border: 1px solid transparent;
     border-radius: 3px;
-    font-size: 11px;
-    line-height: 18px;
+    font-size: var(--schedule-tag-font-size);
+    line-height: 1;
     white-space: nowrap;
 
     &::after {

@@ -1001,7 +1001,7 @@ defineExpose({
   overflow: hidden;
   box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.1);
   transition: all 0.3s;
-  min-width: 900px;
+  min-width: 0;
   width: 100%;
 
   &:hover {
@@ -1011,6 +1011,8 @@ defineExpose({
 
 .calendar-card__header {
   width: 100%;
+  box-sizing: border-box;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1035,6 +1037,9 @@ defineExpose({
   }
 
   .person-meta {
+    min-width: 0;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -1043,12 +1048,12 @@ defineExpose({
     .person-name {
       font-weight: 600;
       color: var(--el-text-color-primary);
-      font-size: 16px;
+      font-size: calc(var(--app-font-size, 14px) + 2px);
       line-height: 1.4;
     }
 
     .person-meta__sub {
-      font-size: 13px;
+      font-size: calc(var(--app-font-size, 14px) - 1px);
       color: var(--el-text-color-secondary);
       margin-top: 2px;
       font-weight: 500;
@@ -1169,7 +1174,7 @@ defineExpose({
   }
 
   .day {
-    font-size: 16px;
+    font-size: calc(var(--app-font-size, 14px) + 2px);
     font-weight: 600;
     color: var(--el-text-color-primary);
     line-height: 1;
@@ -1216,11 +1221,12 @@ defineExpose({
 
   .shift-tag {
     font-weight: 500;
-    font-size: 13px;
-    padding: 4px 10px;
+    font-size: calc(var(--app-font-size, 14px) - 1px);
+    max-width: 100%;
+    padding: 4px 6px;
     border-radius: 4px;
     border-color: transparent;
-    min-width: 88px;
+    min-width: min(88px, 100%);
     display: inline-flex;
     align-items: center;
     justify-content: space-between;

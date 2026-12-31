@@ -1248,7 +1248,7 @@ const handleHolidayFileChange = async (event: Event) => {
 
     h3 {
       margin: 0 0 8px 0;
-      font-size: 18px;
+      font-size: calc(var(--app-font-size, 14px) + 4px);
       font-weight: 700;
       color: var(--el-text-color-primary);
       line-height: 1.3;
@@ -1256,7 +1256,7 @@ const handleHolidayFileChange = async (event: Event) => {
 
     p {
       margin: 0;
-      font-size: 14px;
+      font-size: var(--app-font-size, 14px);
       line-height: 1.75;
       color: var(--el-text-color-secondary);
 
