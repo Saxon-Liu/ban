@@ -70,7 +70,7 @@ const menu = [
   {
     label: '维护',
     items: [
-      { id: 'check:auth-config', label: '检查打包密码和恢复码', steps: [auth] },
+      { id: 'check:auth-config', label: '检查打包恢复码', steps: [auth] },
       { id: 'holidays:update', label: '更新内置节假日', steps: [holidays] },
       { id: 'holidays:update:strict', label: '严格更新内置节假日', steps: [strictHolidays] },
       { id: 'clean:release', label: '清理当前版本打包目录', steps: [clean] },

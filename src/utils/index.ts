@@ -20,7 +20,6 @@ export {
   clearAuthSession,
   createInitialPassword,
   getAuthState,
-  invalidateAuthSessions,
   isAuthSessionValid,
   loginWithSecret,
   refreshAuthSessionExpiry,
@@ -28,10 +27,8 @@ export {
 export type { AuthState } from './auth'
 
 export {
-  clearCustomSecret,
-  setCustomSecret,
-  verifyLoginSecret,
-  verifyResetCode,
+  changeLoginPassword,
+  resetLoginPassword,
 } from './credentials'
 
 export {

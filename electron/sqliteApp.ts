@@ -321,10 +321,6 @@ async function fetchJsonWithTimeout(url: string) {
   }
 }
 
-const DEFAULT_PASSWORD_HASH =
-  typeof __APP_DEFAULT_PASSWORD_HASH__ === 'string'
-    ? __APP_DEFAULT_PASSWORD_HASH__
-    : ''
 const RESET_CODE_HASH =
   typeof __APP_RESET_CODE_HASH__ === 'string'
     ? __APP_RESET_CODE_HASH__
@@ -409,19 +405,9 @@ export class SQLiteAppService {
       case 'auth.createPassword':
         return this.createPassword(String(args[0] || ''))
       case 'auth.resetPassword':
-        return this.resetPassword(String(args[0] || ''), String(args[1] || ''))
+        return this.resetPassword(String(args[0] || ''), args[1] === null ? null : String(args[1] || ''))
       case 'auth.changePassword':
         return this.changePassword(String(args[0] || ''), String(args[1] || ''))
-      case 'auth.verifyResetCode':
-        return this.verifyResetCode(String(args[0] || ''))
-      case 'auth.verifyPassword':
-        return this.verifyPassword(String(args[0] || ''))
-      case 'auth.setPassword':
-        return this.setCustomSecret(String(args[0] || ''))
-      case 'auth.clearPassword':
-        return this.clearCustomSecret()
-      case 'auth.invalidateSessions':
-        return this.invalidateSessions()
       case 'auth.isSessionValid':
         return this.isSessionValid()
       case 'auth.refreshSession':
@@ -887,13 +873,6 @@ export class SQLiteAppService {
     )
   }
 
-  private getCredentialVersion(): number {
-    const raw = Number(this.getCredential('credential_version'))
-    if (Number.isInteger(raw) && raw > 0) return raw
-    this.mutate(() => this.setCredential('credential_version', '1'))
-    return 1
-  }
-
   private readCredentialVersion(): number {
     const raw = Number(this.getCredential('credential_version'))
     return Number.isInteger(raw) && raw > 0 ? raw : 1
@@ -905,26 +884,17 @@ export class SQLiteAppService {
 
   getAuthState() {
     const hasCustomPassword = Boolean(this.getPasswordHash())
-    const hasDefaultPassword = Boolean(DEFAULT_PASSWORD_HASH)
     return {
-      initialized: hasCustomPassword || hasDefaultPassword,
+      initialized: hasCustomPassword,
       hasCustomPassword,
-      hasDefaultPassword,
+      canResetPassword: Boolean(RESET_CODE_HASH),
       authenticated: this.isSessionValid(),
-      credentialVersion: this.getCredentialVersion(),
+      credentialVersion: this.readCredentialVersion(),
     }
   }
 
   verifyPassword(password: string): boolean {
-    const storedHash = this.getPasswordHash()
-    if (!storedHash) {
-      return verifySecretHash(password, DEFAULT_PASSWORD_HASH)
-    }
-    return verifySecretHash(password, storedHash)
-  }
-
-  verifyResetCode(resetCode: string): boolean {
-    return verifySecretHash(resetCode, RESET_CODE_HASH)
+    return verifySecretHash(password, this.getPasswordHash() || '')
   }
 
   login(password: string) {
@@ -935,7 +905,7 @@ export class SQLiteAppService {
     this.session = {
       token,
       expiry: Date.now() + AUTH_EXPIRY_HOURS * 60 * 60 * 1000,
-      credentialVersion: this.getCredentialVersion(),
+      credentialVersion: this.readCredentialVersion(),
     }
     return { success: true, token, expiresAt: this.session.expiry }
   }
@@ -947,7 +917,7 @@ export class SQLiteAppService {
 
   isSessionValid(): boolean {
     if (!this.session) return false
-    if (this.session.credentialVersion !== this.getCredentialVersion()) {
+    if (this.session.credentialVersion !== this.readCredentialVersion()) {
       this.session = null
       return false
     }
@@ -964,48 +934,36 @@ export class SQLiteAppService {
     return true
   }
 
-  setCustomSecret(password: string) {
-    this.mutate(() => {
-      this.setCredential('password_hash', hashSecret(password))
-    })
-    return { success: true }
-  }
-
-  clearCustomSecret() {
-    this.mutate(() => {
-      this.run('DELETE FROM auth_credentials WHERE key = ?', ['password_hash'])
-    })
-    return { success: true }
-  }
-
-  invalidateSessions(): number {
-    const next = this.getCredentialVersion() + 1
-    this.mutate(() => {
-      this.setCredential('credential_version', String(next))
-      this.session = null
-    })
-    return next
-  }
-
   createPassword(password: string) {
-    if (this.getPasswordHash() || DEFAULT_PASSWORD_HASH) {
+    if (this.getPasswordHash()) {
       throw new Error('密码已初始化')
     }
-    this.setCustomSecret(password)
+    this.updatePasswordAndInvalidate(password)
     return this.login(password)
   }
 
-  private updatePasswordAndInvalidate(password: string) {
-    const nextVersion = this.getCredentialVersion() + 1
+  private updatePasswordAndInvalidate(password: string | null) {
+    if (password !== null && (!password.trim() || password.length < 4)) {
+      throw new Error('密码至少 4 位，不能全为空格')
+    }
     this.mutate(() => {
-      this.setCredential('password_hash', hashSecret(password))
-      this.setCredential('credential_version', String(nextVersion))
-      this.session = null
+      if (password === null) {
+        this.run('DELETE FROM auth_credentials WHERE key = ?', ['password_hash'])
+      } else {
+        this.setCredential('password_hash', hashSecret(password))
+      }
+      this.invalidateSessions()
     })
   }
 
-  resetPassword(resetCode: string, password: string) {
-    if (!this.verifyResetCode(resetCode)) {
+  // 与密码变更或系统初始化共用事务，落盘失败时一起回滚。
+  private invalidateSessions() {
+    this.setCredential('credential_version', String(this.readCredentialVersion() + 1))
+    this.session = null
+  }
+
+  resetPassword(resetCode: string, password: string | null) {
+    if (!verifySecretHash(resetCode, RESET_CODE_HASH)) {
       return { success: false }
     }
     this.updatePasswordAndInvalidate(password)
@@ -2128,9 +2086,7 @@ export class SQLiteAppService {
       if (options.resetPassword) {
         this.run('DELETE FROM auth_credentials WHERE key = ?', ['password_hash'])
       }
-      const next = this.readCredentialVersion() + 1
-      this.setCredential('credential_version', String(next))
-      this.session = null
+      this.invalidateSessions()
     })
     return { success: true }
   }

@@ -1,17 +1,11 @@
 import { invokeApp } from '@/api'
 
-export async function verifyLoginSecret(secret: string): Promise<boolean> {
-  return invokeApp<boolean>('auth.verifyPassword', secret)
+export async function changeLoginPassword(currentPassword: string, newPassword: string): Promise<boolean> {
+  const result = await invokeApp<{ success: boolean }>('auth.changePassword', currentPassword, newPassword)
+  return result.success
 }
 
-export async function verifyResetCode(resetCode: string): Promise<boolean> {
-  return invokeApp<boolean>('auth.verifyResetCode', resetCode)
-}
-
-export async function setCustomSecret(secret: string): Promise<void> {
-  await invokeApp('auth.setPassword', secret)
-}
-
-export async function clearCustomSecret(): Promise<void> {
-  await invokeApp('auth.clearPassword')
+export async function resetLoginPassword(resetCode: string, newPassword: string | null): Promise<boolean> {
+  const result = await invokeApp<{ success: boolean }>('auth.resetPassword', resetCode, newPassword)
+  return result.success
 }

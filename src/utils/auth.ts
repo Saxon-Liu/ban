@@ -3,7 +3,7 @@ import { invokeApp } from '@/api'
 export interface AuthState {
   initialized: boolean
   hasCustomPassword: boolean
-  hasDefaultPassword?: boolean
+  canResetPassword: boolean
 }
 
 export async function getAuthState(): Promise<AuthState> {
@@ -30,8 +30,4 @@ export async function isAuthSessionValid(): Promise<boolean> {
 
 export async function refreshAuthSessionExpiry(): Promise<boolean> {
   return invokeApp<boolean>('auth.refreshSession')
-}
-
-export async function invalidateAuthSessions(): Promise<number> {
-  return invokeApp<number>('auth.invalidateSessions')
 }

@@ -2,18 +2,22 @@
   <div class="login-container">
     <div class="login-card">
       <h2 class="login-title">排班系统</h2>
-      <p class="login-subtitle">
-        {{ authInitialized ? '请输入登录密码' : '首次使用，请创建登录密码' }}
+      <p v-if="authInitialized === null" class="login-subtitle">
+        {{ authLoadFailed ? '读取登录信息失败' : '正在读取登录信息…' }}
+        <el-button v-if="authLoadFailed" link type="primary" @click="loadAuthState">重试</el-button>
+      </p>
+      <p v-else class="login-subtitle">
+        {{ authInitialized ? '请输入登录密码' : '首次使用，请创建登录密码（至少 4 位）' }}
       </p>
       <el-form
+        v-if="authInitialized !== null"
         ref="formRef"
         :model="form"
         :rules="rules"
         label-width="0"
         @submit.prevent="handleLogin"
       >
-        <template v-if="authInitialized">
-        <el-form-item prop="secretKey">
+        <el-form-item v-if="authInitialized" prop="secretKey">
           <el-input
             v-model="form.secretKey"
             type="password"
@@ -23,7 +27,6 @@
             :prefix-icon="Lock"
           />
         </el-form-item>
-        </template>
         <template v-else>
           <el-form-item prop="setupPassword">
             <el-input
@@ -52,12 +55,12 @@
             size="large"
             style="width: 100%"
             :loading="loading"
-            @click="handleLogin"
+            native-type="submit"
           >
             {{ authInitialized ? '登录' : '创建并进入' }}
           </el-button>
         </el-form-item>
-        <el-form-item v-if="authInitialized">
+        <el-form-item v-if="authInitialized && canResetPassword">
           <el-button
             type="info"
             link
@@ -83,9 +86,8 @@
       <el-alert
         :title="resetMode === 'custom'
           ? '输入恢复码并设置新密码，排班数据将保留。'
-          : hasDefaultPassword
-            ? '重置后请使用默认密码登录，排班数据将保留。'
-            : '重置后需要重新创建登录密码，排班数据将保留。'"
+          : '重置后需要重新创建登录密码，排班数据将保留。'"
+        description="请向软件发布者索取恢复码。"
         type="info"
         :closable="false"
         show-icon
@@ -109,9 +111,7 @@
         <el-form-item label="重置方式">
           <el-radio-group v-model="resetMode" @change="resetForm.customKey = ''">
             <el-radio value="custom">设置新密码</el-radio>
-            <el-radio value="default">
-              {{ hasDefaultPassword ? '恢复默认密码' : '下次登录时创建' }}
-            </el-radio>
+            <el-radio value="clear">下次登录时创建</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item v-if="resetMode === 'custom'" label="新密码" prop="customKey">
@@ -145,13 +145,10 @@ import { Lock } from '@element-plus/icons-vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
-  clearCustomSecret,
   createInitialPassword,
   getAuthState,
-  invalidateAuthSessions,
   loginWithSecret,
-  setCustomSecret,
-  verifyResetCode,
+  resetLoginPassword,
 } from '@/utils'
 
 const router = useRouter()
@@ -159,12 +156,13 @@ const route = useRoute()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
 const resetLoading = ref(false)
-const authInitialized = ref(true)
-const hasDefaultPassword = ref(false)
+const authInitialized = ref<boolean | null>(null)
+const authLoadFailed = ref(false)
+const canResetPassword = ref(false)
 
 const showResetDialog = ref(false)
 const resetFormRef = ref<FormInstance>()
-const resetMode = ref<'default' | 'custom'>('custom')
+const resetMode = ref<'clear' | 'custom'>('custom')
 const resetForm = reactive({
   resetCode: '',
   customKey: '',
@@ -187,7 +185,7 @@ const resetRules: FormRules = {
           return
         }
 
-        if (!value) {
+        if (!value?.trim()) {
           callback(new Error('请输入新密码'))
           return
         }
@@ -219,7 +217,8 @@ const handleResetPassword = async () => {
 
   resetLoading.value = true
   try {
-    if (!(await verifyResetCode(resetForm.resetCode))) {
+    const newPassword = resetMode.value === 'custom' ? resetForm.customKey : null
+    if (!(await resetLoginPassword(resetForm.resetCode, newPassword))) {
       const state = syncResetFailState()
       state.count += 1
       if (state.count >= 5) {
@@ -240,27 +239,19 @@ const handleResetPassword = async () => {
     clearScopedFailState(RESET_FAIL_STORAGE_KEY)
     syncResetFailState()
 
-    if (resetMode.value === 'default') {
-      await clearCustomSecret()
-      authInitialized.value = hasDefaultPassword.value
-      ElMessage.success(
-        hasDefaultPassword.value
-          ? '已恢复为默认密码，请使用默认密码登录'
-          : '密码已清除，请重新创建登录密码'
-      )
-    } else {
-      await setCustomSecret(resetForm.customKey)
-      authInitialized.value = true
-      ElMessage.success('密码已重置，请使用新密码登录')
-    }
-
-    await invalidateAuthSessions()
+    authInitialized.value = newPassword !== null
+    ElMessage.success(authInitialized.value
+      ? '密码已重置，请使用新密码登录'
+      : '密码已清除，请重新创建登录密码')
     clearFailState()
+    syncFailState()
 
     showResetDialog.value = false
     form.secretKey = ''
     form.setupPassword = ''
     form.setupConfirm = ''
+  } catch {
+    ElMessage.error('重置密码失败，请重试')
   } finally {
     resetLoading.value = false
   }
@@ -418,7 +409,7 @@ const rules: FormRules = {
     { required: true, message: '请输入登录密码', trigger: 'blur' }
   ],
   setupPassword: [
-    { required: true, message: '请创建登录密码', trigger: 'blur' },
+    { required: true, whitespace: true, message: '请创建登录密码', trigger: 'blur' },
     { min: 4, message: '密码长度不能少于4位', trigger: 'blur' },
   ],
   setupConfirm: [
@@ -439,20 +430,24 @@ const rules: FormRules = {
   ],
 }
 
-onMounted(async () => {
+const loadAuthState = async () => {
+  authLoadFailed.value = false
   try {
     const state = await getAuthState()
     authInitialized.value = state.initialized
-    hasDefaultPassword.value = Boolean(state.hasDefaultPassword)
+    canResetPassword.value = state.canResetPassword
   } catch (error) {
+    authLoadFailed.value = true
     console.error('[auth-state-error]', error)
   }
-})
+}
+
+onMounted(loadAuthState)
 
 const handleLogin = async () => {
-  if (!formRef.value || loading.value) return
+  if (!formRef.value || authInitialized.value === null || loading.value) return
 
-  if (isInCooldown.value) {
+  if (authInitialized.value && isInCooldown.value) {
     ElMessage.warning(cooldownRemainingText.value)
     return
   }
@@ -472,13 +467,10 @@ const handleLogin = async () => {
         ElMessage.error('创建密码失败')
         return
       }
+      form.setupPassword = ''
+      form.setupConfirm = ''
       ElMessage.success('密码创建成功')
-      const redirect = (route.query.redirect as string) || '/schedule'
-      await router.push(redirect)
-      return
-    }
-
-    if (!(await loginWithSecret(form.secretKey))) {
+    } else if (!(await loginWithSecret(form.secretKey))) {
       const state = syncFailState()
       state.count += 1
       if (state.count >= 5) {
@@ -494,14 +486,18 @@ const handleLogin = async () => {
       }
       form.secretKey = ''
       return
+    } else {
+      ElMessage.success('登录成功')
     }
 
     clearFailState()
     syncFailState()
-    ElMessage.success('登录成功')
 
     const redirect = (route.query.redirect as string) || '/schedule'
     await router.push(redirect)
+  } catch {
+    ElMessage.error(authInitialized.value ? '登录失败，请重试' : '创建密码失败，请重试')
+    await loadAuthState()
   } finally {
     loading.value = false
   }

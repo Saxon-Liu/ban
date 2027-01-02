@@ -92,7 +92,6 @@ function buildRendererCsp(mode: string, options: { includeFrameAncestors?: boole
 // https://vitejs.dev/config/
 export default defineConfig(async ({ command, mode }) => {
   const isElectronMode = mode === "electron";
-  let defaultPasswordHash = "";
   let resetCodeHash = "";
 
   if (isElectronMode) {
@@ -103,16 +102,15 @@ export default defineConfig(async ({ command, mode }) => {
       throw new Error(
         `[auth-config] 打包前安全配置未就绪：\n${authValidation.errors
           .map((err) => `  - ${err}`)
-          .join("\n")}\n请先运行 \`npm run menu -- check:auth-config\` 引导生成 .env.local，或在环境变量中配置 APP_DEFAULT_PASSWORD 和 APP_RESET_CODE。`
+          .join("\n")}\n请先运行 \`npm run menu -- check:auth-config\` 引导生成 .env.local，或在环境变量中配置 APP_RESET_CODE。`
       );
     }
 
-    defaultPasswordHash = hashAuthSecret(authConfig.defaultPassword);
-    resetCodeHash = hashAuthSecret(authConfig.resetCode);
+    if (authValidation.valid) resetCodeHash = hashAuthSecret(authConfig.resetCode);
 
     if (command !== "build" && !authValidation.valid) {
       console.warn(
-        "[auth-config] 未检测到完整的 .env.local 配置，开发模式将不内置默认密码（首次启动可在登录页创建密码）。"
+        "[auth-config] 未配置有效的 APP_RESET_CODE，开发模式下无法使用恢复码重置密码。"
       );
     }
   }
@@ -144,7 +142,6 @@ export default defineConfig(async ({ command, mode }) => {
         },
         vite: {
           define: {
-            __APP_DEFAULT_PASSWORD_HASH__: JSON.stringify(defaultPasswordHash),
             __APP_RESET_CODE_HASH__: JSON.stringify(resetCodeHash),
           },
           build: {

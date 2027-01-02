@@ -4,7 +4,6 @@ const crypto = require('node:crypto');
 
 const ENV_LOCAL_FILENAME = '.env.local';
 const ENV_FALLBACK_FILENAME = '.env';
-const DEFAULT_PASSWORD_KEY = 'APP_DEFAULT_PASSWORD';
 const RESET_CODE_KEY = 'APP_RESET_CODE';
 const MIN_SECRET_LENGTH = 4;
 
@@ -102,14 +101,11 @@ function loadAuthConfig(projectRoot) {
   const envLocal = readEnvFile(envLocalPath);
   const envFallback = readEnvFile(envFallbackPath);
 
-  const defaultPasswordEntry = resolveKey(DEFAULT_PASSWORD_KEY, envLocal, envFallback);
   const resetCodeEntry = resolveKey(RESET_CODE_KEY, envLocal, envFallback);
 
   return {
-    defaultPassword: defaultPasswordEntry.value,
     resetCode: resetCodeEntry.value,
     sources: {
-      defaultPassword: defaultPasswordEntry.source,
       resetCode: resetCodeEntry.source,
     },
     envLocalPath,
@@ -133,12 +129,6 @@ function validateSecretValue(label, value) {
 function validateAuthConfig(config) {
   const missing = [];
   const errors = [];
-
-  const defaultPasswordError = validateSecretValue('默认登录密码', config.defaultPassword);
-  if (defaultPasswordError) {
-    missing.push(DEFAULT_PASSWORD_KEY);
-    errors.push(`${DEFAULT_PASSWORD_KEY}: ${defaultPasswordError}`);
-  }
 
   const resetCodeError = validateSecretValue('密码恢复码', config.resetCode);
   if (resetCodeError) {
@@ -198,7 +188,6 @@ function writeEnvLocalConfig(projectRoot, updates) {
 
 module.exports = {
   ENV_LOCAL_FILENAME,
-  DEFAULT_PASSWORD_KEY,
   RESET_CODE_KEY,
   MIN_SECRET_LENGTH,
   parseEnvContent,

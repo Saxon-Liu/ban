@@ -416,12 +416,9 @@ import {
   holidayService,
 } from "@/services";
 import {
-  getAuthState,
-  invalidateAuthSessions,
+  changeLoginPassword,
   saveTextFile,
   setReloadSuccessNotice,
-  setCustomSecret,
-  verifyLoginSecret,
 } from "@/utils";
 import type { HolidayManagementSummary, HolidayYearStats } from "@/services";
 import type { HolidaySource } from "@/types";
@@ -483,7 +480,7 @@ const validateNewPassword = (
   value: string,
   callback: (error?: Error) => void,
 ) => {
-  if (!value) {
+  if (!value.trim()) {
     callback(new Error("请输入新密码"));
   } else if (value.length < 4) {
     callback(new Error("密码长度不能少于4位"));
@@ -682,18 +679,16 @@ const handleChangePassword = async () => {
 
   changingPassword.value = true;
   try {
-    if (!(await verifyLoginSecret(passwordForm.currentPassword))) {
-      ElMessage.error("当前密码不正确");
-      return;
-    }
-
-    if (await verifyLoginSecret(passwordForm.newPassword)) {
+    if (passwordForm.currentPassword === passwordForm.newPassword) {
       ElMessage.error("新密码不能与当前密码相同");
       return;
     }
 
-    await setCustomSecret(passwordForm.newPassword);
-    await invalidateAuthSessions();
+    if (!(await changeLoginPassword(passwordForm.currentPassword, passwordForm.newPassword))) {
+      ElMessage.error("当前密码不正确");
+      return;
+    }
+
     ElMessage.success("密码修改成功，当前登录会话已失效");
     showChangePasswordDialog.value = false;
     passwordForm.currentPassword = "";
@@ -772,11 +767,6 @@ const reinitializeResetPassword = ref(false);
 
 const handleReinitialize = async () => {
   if (reinitializing.value) return;
-  const authState = await getAuthState().catch(() => null);
-  const hasDefaultPassword = Boolean(authState?.hasDefaultPassword);
-  const resetPasswordLabel = hasDefaultPassword
-    ? "同时恢复为默认登录密码"
-    : "同时清除登录密码，重新进入首次设置";
   const confirmMessage = `确认 <strong style="color: var(--el-color-danger);">删除所有数据并重新初始化系统</strong>？<br/>该操作 <strong style="color: var(--el-color-danger);">不可撤销</strong>，请确保已备份。`;
 
   let initialized = false;
@@ -786,7 +776,7 @@ const handleReinitialize = async () => {
           <div>${confirmMessage}</div>
           <div style="display: flex; align-items: center; gap: 8px;">
             <input type="checkbox" id="reset-pwd" style="width: 16px; height: 16px; cursor: pointer;">
-            <label for="reset-pwd" style="cursor: pointer; user-select: none; font-size: 14px;">${resetPasswordLabel}</label>
+            <label for="reset-pwd" style="cursor: pointer; user-select: none; font-size: 14px;">同时清除登录密码，重新进入首次设置</label>
           </div>
         </div>`,
       "初始化系统",
@@ -818,11 +808,7 @@ const handleReinitialize = async () => {
           instance.confirmButtonText = "初始化中...";
           try {
             if (reinitializeResetPassword.value) {
-              setReloadSuccessNotice(
-                hasDefaultPassword
-                  ? "系统已重新初始化，登录密码已恢复为默认密码"
-                  : "系统已重新初始化，登录密码已清除，请重新创建"
-              );
+              setReloadSuccessNotice("系统已重新初始化，登录密码已清除，请重新创建");
             } else {
               setReloadSuccessNotice("系统已重新初始化");
             }

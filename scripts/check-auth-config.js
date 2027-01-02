@@ -4,7 +4,6 @@ const readline = require('node:readline');
 const { spawnSync } = require('node:child_process');
 const {
   ENV_LOCAL_FILENAME,
-  DEFAULT_PASSWORD_KEY,
   RESET_CODE_KEY,
   MIN_SECRET_LENGTH,
   loadAuthConfig,
@@ -139,7 +138,7 @@ function printNonInteractiveError(validation) {
   console.error('');
   console.error('处理方式：');
   console.error(`  1. 本地打包：在交互式终端运行 \`npm run menu -- check:auth-config\` 引导生成 ${ENV_LOCAL_FILENAME}，或参考 .env.example 手动创建 ${ENV_LOCAL_FILENAME}。`);
-  console.error(`  2. CI / GitHub Actions：在仓库 Secrets 中配置 ${DEFAULT_PASSWORD_KEY} 和 ${RESET_CODE_KEY} 并传入构建环境变量。`);
+  console.error(`  2. CI / GitHub Actions：在仓库 Secrets 中配置 ${RESET_CODE_KEY} 并传入构建环境变量。`);
 }
 
 async function main() {
@@ -185,13 +184,6 @@ async function main() {
 
   const updates = {};
 
-  if (validation.missing.includes(DEFAULT_PASSWORD_KEY)) {
-    updates[DEFAULT_PASSWORD_KEY] = await promptConfirmedSecret(
-      '默认登录密码',
-      `至少 ${MIN_SECRET_LENGTH} 位`
-    );
-  }
-
   if (validation.missing.includes(RESET_CODE_KEY)) {
     updates[RESET_CODE_KEY] = await promptConfirmedSecret(
       '密码恢复码',
@@ -210,7 +202,7 @@ async function main() {
 
   console.log('');
   console.log(`[auth-config] 已生成本地配置文件：${path.relative(projectRoot, writtenPath)}`);
-  console.log('[auth-config] 该文件已被 .gitignore 忽略，请妥善保管默认密码和恢复码。');
+  console.log('[auth-config] 该文件已被 .gitignore 忽略，请妥善保管恢复码。');
   console.log('');
 }
 
