@@ -2,7 +2,7 @@
   "name": "schedule-management",
   "main": "dist-electron/main.js",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "班次排班管理桌面项目",
   "author": "Saxon Liu",
   "scripts": {

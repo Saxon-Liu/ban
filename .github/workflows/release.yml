@@ -28,7 +28,6 @@ jobs:
 
       - name: Refresh builtin holidays and build release packages
         env:
-          APP_DEFAULT_PASSWORD: ${{ secrets.APP_DEFAULT_PASSWORD }}
           APP_RESET_CODE: ${{ secrets.APP_RESET_CODE }}
           RELEASE_OVERWRITE: '1'
         run: npm run menu -- build:all
@@ -46,8 +45,14 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body: |
+            **从 1.x 升级前，请先在旧版导出配置。** 勾选“同时导出排班记录”和“包含已删除人员”，保留旧版和备份。新版首次启动后请创建登录密码，再到“基础配置 → 配置管理”导入 JSON 备份并核对排班。
+
+            Windows x64 用户可选择安装版（setup.exe）、便携版（portable.exe）或绿色版（green.zip）。[查看本版使用说明](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/README.md)
           generate_release_notes: true
+          fail_on_unmatched_files: true
           overwrite_files: true
           files: |
-            release/*/ban-*.exe
-            release/*/ban-*.zip
+            release/*/ban-*-setup.exe
+            release/*/ban-*-portable.exe
+            release/*/ban-*-green.zip
