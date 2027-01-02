@@ -204,7 +204,9 @@ export default defineConfig(async ({ command, mode }) => {
     server: {
       port: 2510,
       host: "0.0.0.0",
-      // open: true,
+      warmup: {
+        clientFiles: ['./src/main.ts'],
+      },
     },
   };
 });

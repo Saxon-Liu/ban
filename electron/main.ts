@@ -365,6 +365,7 @@ class AppManager {
   }
 
   private async createWindow() {
+    const windowStart = performance.now()
     const icon = this.getIconPath()
     this.mainWindow = new BrowserWindow({
       width: 1200,
@@ -393,14 +394,17 @@ class AppManager {
     })
 
     const rendererEntry = this.getRendererEntry()
+    const loadStart = performance.now()
     if (rendererEntry.type === 'url') {
       await this.mainWindow.loadURL(rendererEntry.value)
-      if (this.shouldOpenDevTools()) {
-        this.mainWindow.webContents.openDevTools()
-      }
     } else {
       await this.mainWindow.loadFile(rendererEntry.value)
     }
+    const rendererMs = Math.round(performance.now() - loadStart)
+    if (rendererEntry.type === 'url' && this.shouldOpenDevTools()) {
+      this.mainWindow.webContents.openDevTools()
+    }
+    return { windowMs: Math.round(loadStart - windowStart), rendererMs }
   }
 
   private getActiveMainWindow() {
@@ -779,14 +783,21 @@ class AppManager {
     appLogger.info('应用准备就绪', { ms: Math.round(performance.now() - start) })
     appLogger.info('崩溃采集初始化状态', getCrashReporterDiagnostics())
 
+    const databaseStart = performance.now()
     this.appService = await SQLiteAppService.create(app.getPath('userData'))
+    const databaseMs = Math.round(performance.now() - databaseStart)
     this.setupIPC()
     this.setupSecurity()
     this.setupEventHandlers()
-    await this.createWindow()
+    const { windowMs, rendererMs } = await this.createWindow()
     Menu.setApplicationMenu(null)
     this.mainWindow?.setMenuBarVisibility(false)
-    appLogger.info('应用初始化完成', { ms: Math.round(performance.now() - start) })
+    appLogger.info('应用初始化完成', {
+      ms: Math.round(performance.now() - start),
+      databaseMs,
+      windowMs,
+      rendererMs,
+    })
   }
 
   focusMainWindow() {

@@ -5,18 +5,16 @@ import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import App from './App.vue'
-import { initializeSystem } from '@/services'
+import { initializeSystem } from '@/api'
 
-import SchedulePage from './pages/Schedule.vue'
-import DashboardPage from './pages/Dashboard.vue'
 import LoginPage from './pages/Login.vue'
 import { applyTheme, getStoredThemeMode, isAuthSessionValid, refreshAuthSessionExpiry } from './utils'
 
 const routes = [
   { path: '/', redirect: '/schedule' },
   { path: '/login', component: LoginPage, name: '登录', meta: { public: true } },
-  { path: '/schedule', component: SchedulePage, name: '排班管理' },
-  { path: '/dashboard', component: DashboardPage, name: '基础配置' },
+  { path: '/schedule', component: () => import('./pages/Schedule.vue'), name: '排班管理' },
+  { path: '/dashboard', component: () => import('./pages/Dashboard.vue'), name: '基础配置' },
 ]
 
 const router = createRouter({
@@ -37,6 +35,8 @@ router.beforeEach(async (to, _from, next) => {
   }
 })
 
+applyTheme(getStoredThemeMode())
+
 if (!window.electronAPI?.isElectron) {
   document.getElementById('app')!.innerHTML = `
     <div style="height:100vh;display:flex;align-items:center;justify-content:center;font-family:Arial, sans-serif;color:#303133;background:#f5f7fa;">
@@ -48,8 +48,6 @@ if (!window.electronAPI?.isElectron) {
 } else {
   // 创建应用
   const app = createApp(App)
-
-  applyTheme(getStoredThemeMode())
 
   app.use(ElementPlus, {
     locale: zhCn

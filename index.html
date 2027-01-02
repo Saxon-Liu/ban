@@ -27,22 +27,6 @@
         background: transparent;
       }
     </style>
-    <script>
-      (function () {
-        try {
-          var saved = localStorage.getItem("theme-mode") || "system";
-          var prefersDark =
-            window.matchMedia &&
-            window.matchMedia("(prefers-color-scheme: dark)").matches;
-          var useDark = saved === "dark" || (saved === "system" && prefersDark);
-          if (useDark) {
-            document.documentElement.classList.add("dark");
-          }
-        } catch (error) {
-          console.warn("[theme-bootstrap-error]", error);
-        }
-      })();
-    </script>
   </head>
   <body>
     <div id="app"></div>
