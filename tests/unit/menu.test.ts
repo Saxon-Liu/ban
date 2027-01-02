@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { expect, test, vi } from 'vitest';
 import { scripts } from '../../package.json';
+import { loadAuthConfig, validateAuthConfig } from '../../scripts/auth-config-loader';
 
 const load = createRequire(import.meta.url);
 const { openMenu } = load('../../scripts/project-menu.js');
@@ -29,6 +30,22 @@ test('menu 打开项目任务，dev 独立启动开发环境，帮助按分类�
   expect(help.stdout).toContain('npm run menu -- test');
   expect(help.stdout).toMatch(/测试[\s\S]*test:unit[\s\S]*代码检查[\s\S]*build:all[\s\S]*维护/);
 }, cliTestTimeout);
+
+test('打包仅要求恢复码，忽略旧环境中的默认登录密码', () => {
+  const resetCode = crypto.randomUUID();
+  expect(validateAuthConfig({ resetCode }).valid).toBe(true);
+  expect(validateAuthConfig({ resetCode: '' }).missing).toEqual(['APP_RESET_CODE']);
+  vi.stubEnv('APP_DEFAULT_PASSWORD', crypto.randomUUID());
+  vi.stubEnv('APP_RESET_CODE', resetCode);
+  try {
+    const config = loadAuthConfig('tests/fixtures');
+    expect(config).not.toHaveProperty('defaultPassword');
+    expect(config.resetCode).toBe(resetCode);
+    expect(validateAuthConfig(config).valid).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 test.each([{ args: [] }, { args: ['unknown'] }, { args: ['test', 'extra'] }])(
   '无交互终端或参数错误时显示用法，不启动任务 $args', ({ args }) => {
