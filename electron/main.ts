@@ -499,8 +499,10 @@ class AppManager {
       try {
         return await getAppService().invoke(action, args)
       } catch (error) {
-        if (action === 'schedule.undo') {
-          errorLogger.error('撤销排班失败', { message: error instanceof Error ? error.message : '未知错误' })
+        if (action === 'schedule.undo' || action === 'schedule.redo') {
+          errorLogger.error(action === 'schedule.undo' ? '撤销排班失败' : '重做排班失败', {
+            message: error instanceof Error ? error.message : '未知错误',
+          });
         }
         throw error
       }

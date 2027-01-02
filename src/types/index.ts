@@ -58,6 +58,17 @@ export interface Schedule extends BaseEntity {
   order?: number
 }
 
+export type ScheduleHistoryDirection = 'undo' | 'redo';
+
+export interface ScheduleUndoEntry {
+  id: string;
+  label: string;
+  personIds: string[];
+  clearedCount?: number;
+  before: Pick<Schedule, 'date' | 'shiftId'> | null;
+  after: Pick<Schedule, 'date' | 'shiftId'> | null;
+}
+
 /**
  * 额外休息配置实体
  */

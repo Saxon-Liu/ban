@@ -5,6 +5,7 @@ import type {
   Person,
   PersonWithStatistics,
   Schedule,
+  ScheduleUndoEntry,
   Shift,
   CreateData,
   UpdateData,
@@ -220,8 +221,10 @@ export const repositories = {
 }
 
 export const scheduleService = {
-  getUndo: (month: string) => invokeApp<{ id: string; label: string } | null>('schedule.getUndo', month),
+  getUndo: (month: string) => invokeApp<ScheduleUndoEntry | null>('schedule.getUndo', month),
+  getRedo: (month: string) => invokeApp<ScheduleUndoEntry | null>('schedule.getRedo', month),
   undo: (month: string, id: string) => invokeApp<void>('schedule.undo', month, id),
+  redo: (month: string, id: string) => invokeApp<void>('schedule.redo', month, id),
   assignShiftToPerson: (params: { personId: string; shiftId: string; date: string }) =>
     invokeApp<AssignShiftResult>('schedule.assignShift', params),
   appendScheduleToCell: (params: { personId: string; shiftId: string; date: string; month: string }) =>

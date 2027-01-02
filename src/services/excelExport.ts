@@ -5,7 +5,7 @@
 
 import type { Worksheet } from 'exceljs'
 import type { Shift, Person, Schedule } from '@/types'
-import { formatDate, getMonthDates, saveBlobFile, sortByOrder } from '@/utils'
+import { formatDate, getMonthDates, saveBlobFile, sortCellSchedules } from '@/utils';
 
 /**
  * 月度排班导出数据
@@ -75,7 +75,7 @@ export class ExcelExportService {
       // 按班次分组人员
       const shiftPeople: Record<string, string[]> = {}
       shifts.forEach(shift => {
-        const sortedPersonIds = sortByOrder(
+        const sortedPersonIds = sortCellSchedules(
           daySchedules.filter(s => s.shiftId === shift.id)
         )
           .map(s => s.personId)

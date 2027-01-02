@@ -19,6 +19,8 @@ import type {
   PersonStatistics,
   PersonWithStatistics,
   Schedule,
+  ScheduleHistoryDirection,
+  ScheduleUndoEntry,
   Shift,
 } from '../src/types'
 import {
@@ -29,8 +31,10 @@ import {
 import {
   DEFAULT_COLORS,
   DEFAULT_SHIFTS,
+  SCHEDULE_HISTORY_LIMIT,
 } from '../src/utils/constants'
 import { hasScheduleOnDate } from '../shared/scheduleRules'
+import { sortByOrder, sortCellSchedules } from '../src/utils/common';
 import { isCalendarDate } from '../shared/calendarDate';
 import {
   assertImportPayload, normalizeImportedShifts, validateImportData,
@@ -112,7 +116,9 @@ type HolidayYearStats = {
 
 const DB_FILE_NAME = 'ban.sqlite'
 const INITIAL_SCHEMA_VERSION = 1
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3;
+const CLEAR_MONTH = '清空当月排班';
+const CLEAR_PERSON_MONTH = '清空个人排班';
 const REGION: HolidayRegion = BUILTIN_HOLIDAY_REGION
 const REQUEST_TIMEOUT_MS = 8000
 const AUTH_EXPIRY_HOURS = 1
@@ -174,24 +180,6 @@ function intToBool(value: unknown): boolean {
   return Number(value) === 1
 }
 
-function sortByOrder<T extends { order?: number; createdAt?: string | Date }>(
-  items: T[],
-  fallbackOrder = 0
-): T[] {
-  const getTime = (value: string | Date | undefined) => {
-    if (!value) return 0
-    const time = value instanceof Date ? value.getTime() : new Date(value).getTime()
-    return Number.isNaN(time) ? 0 : time
-  }
-
-  return [...items].sort((a, b) => {
-    const ao = typeof a.order === 'number' ? a.order : fallbackOrder
-    const bo = typeof b.order === 'number' ? b.order : fallbackOrder
-    if (ao !== bo) return ao - bo
-    return getTime(a.createdAt) - getTime(b.createdAt)
-  })
-}
-
 function getDateString(date: Date | string = new Date()): string {
   const d = typeof date === 'string' ? new Date(date) : date
   const year = d.getFullYear()
@@ -205,7 +193,7 @@ function getScheduleSlotKey(personId: string, date: string, shiftId: string) {
 }
 
 function getSchedulesForCell(schedules: Schedule[], date: string, shiftId: string): Schedule[] {
-  return sortByOrder(
+  return sortCellSchedules(
     schedules.filter((schedule) => schedule.date === date && schedule.shiftId === shiftId)
   )
 }
@@ -483,9 +471,13 @@ export class SQLiteAppService {
       case 'schedules.batchUpdate':
         return this.batchUpdateSchedules(args[0] as Array<{ id: string; data: UpdateSchedule }>)
       case 'schedule.getUndo':
-        return this.getScheduleUndo(String(args[0] || ''))
+        return this.getSchedulePreview(String(args[0] || ''), 'undo');
+      case 'schedule.getRedo':
+        return this.getSchedulePreview(String(args[0] || ''), 'redo');
       case 'schedule.undo':
-        return this.undoSchedule(String(args[0] || ''), String(args[1] || ''))
+        return this.applyScheduleHistory(String(args[0] || ''), String(args[1] || ''), 'undo');
+      case 'schedule.redo':
+        return this.applyScheduleHistory(String(args[0] || ''), String(args[1] || ''), 'redo');
       case 'schedule.assignShift':
         return this.assignShiftToPerson(args[0] as { personId: string; shiftId: string; date: string })
       case 'schedule.appendToCell':
@@ -672,13 +664,28 @@ export class SQLiteAppService {
           CREATE INDEX idx_schedules_person_date ON schedules(person_id, date);
         `)
         this.run('INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)', [
-          SCHEMA_VERSION,
+          2,
           nowIso(),
         ])
         this.db.run('COMMIT')
       } catch (error) {
         this.db.run('ROLLBACK')
         throw error
+      }
+    }
+    if (currentVersion < 3) {
+      this.db.run('BEGIN');
+      try {
+        // 原来每月的一条记录都是尚未撤销的操作。
+        this.db.run(`
+          ALTER TABLE undo_history ADD COLUMN undone INTEGER NOT NULL DEFAULT 0;
+          CREATE INDEX idx_history_month_direction ON undo_history(month, undone);
+        `);
+        this.run('INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)', [SCHEMA_VERSION, nowIso()]);
+        this.db.run('COMMIT');
+      } catch (error) {
+        this.db.run('ROLLBACK');
+        throw error;
       }
     }
   }
@@ -984,7 +991,7 @@ export class SQLiteAppService {
         ? 'SELECT * FROM people'
         : 'SELECT * FROM people WHERE archived_at IS NULL'
     )
-    return sortByOrder(rows.map((row) => this.toPerson(row)), Number.MAX_SAFE_INTEGER)
+    return sortByOrder(rows.map((row) => this.toPerson(row)), { fallbackOrder: Number.MAX_SAFE_INTEGER });
   }
 
   private getPersonById(id: string): Person | null {
@@ -1111,7 +1118,7 @@ export class SQLiteAppService {
         ? 'SELECT * FROM shifts'
         : 'SELECT * FROM shifts WHERE archived_at IS NULL'
     )
-    return sortByOrder(rows.map((row) => this.toShift(row)), Number.MAX_SAFE_INTEGER)
+    return sortByOrder(rows.map((row) => this.toShift(row)), { fallbackOrder: Number.MAX_SAFE_INTEGER });
   }
 
   private getShiftById(id: string): Shift | null {
@@ -1303,10 +1310,77 @@ export class SQLiteAppService {
     return row ? this.toSchedule(row) : null
   }
 
-  private getScheduleUndo(month: string) {
-    return this.get<{ id: string; label: string }>(
-      'SELECT id, operation_type AS label FROM undo_history WHERE month = ?', [month]
-    )
+  private getScheduleHistoryHead(month: string, direction: ScheduleHistoryDirection) {
+    // rowid 按写入顺序递增，即使两次操作时间相同也能找到正确的下一步。
+    const redo = direction === 'redo';
+    const entry = this.get<{ id: string; label: string; before_json: string; after_json: string }>(
+      `SELECT id, operation_type AS label, before_json, after_json FROM undo_history
+       WHERE month = ? AND undone = ? ORDER BY rowid ${redo ? 'ASC' : 'DESC'} LIMIT 1`,
+      [month, boolToInt(redo)]
+    );
+    if (!entry) return null;
+    const before: Schedule[] = JSON.parse(entry.before_json);
+    const after: Schedule[] = JSON.parse(entry.after_json);
+    return { id: entry.id, label: entry.label, before, after };
+  }
+
+  private getSchedulePreview(month: string, direction: ScheduleHistoryDirection): ScheduleUndoEntry | null {
+    const entry = this.getScheduleHistoryHead(month, direction);
+    if (!entry) return null;
+    const { id, label, before, after } = entry;
+    if (label === CLEAR_MONTH || label === CLEAR_PERSON_MONTH) {
+      return {
+        id, label,
+        personIds: [...new Set(before.map(row => row.personId))],
+        clearedCount: before.length,
+        before: before.length === 1 ? { date: before[0].date, shiftId: before[0].shiftId } : null,
+        after: null,
+      };
+    }
+
+    // 跨日整格移动会重新生成排班 ID。按人员匹配，排除插入或移动时仅顺延的同格人员。
+    const previous = new Map(before.map(row => [row.personId, row]));
+    let affected = after.filter(row => {
+      const old = previous.get(row.personId);
+      return old?.date !== row.date || old.shiftId !== row.shiftId;
+    });
+    const isReorder = after.length > 0 && !affected.length;
+    if (!after.length) {
+      affected = before;
+    } else if (isReorder) {
+      // 删除后序号可能有空缺。用当前格补齐差异快照中未写入的人员，比较实际位置。
+      const { date, shiftId } = after[0];
+      const current = getSchedulesForCell(this.getSchedulesByDate(date), date, shiftId);
+      const target = new Map((direction === 'undo' ? before : after).map(row => [row.id, row]));
+      const reordered = sortCellSchedules(current.map(row => target.get(row.id) ?? row));
+      affected = current.filter((row, index) => row.id !== reordered[index].id);
+    }
+
+    // 一次操作只涉及一对来源格和目标格，整格复制只记录实际新增的目标排班。
+    const first = affected[0];
+    if (!first) return null;
+    const original = isReorder ? first : previous.get(first.personId);
+    return {
+      id, label,
+      personIds: affected.map(row => row.personId),
+      before: original ? { date: original.date, shiftId: original.shiftId } : null,
+      after: after.length ? { date: first.date, shiftId: first.shiftId } : null,
+    };
+  }
+
+  private recordScheduleChange(month: string, label: string, before: Schedule[], after: Schedule[]) {
+    if (!before.length && !after.length) return;
+    this.run('DELETE FROM undo_history WHERE month = ? AND undone = 1', [month]);
+    this.run(
+      'INSERT INTO undo_history(id, month, operation_type, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [generateId(), month, label, JSON.stringify(before), JSON.stringify(after), nowIso()]
+    );
+    this.run(
+      `DELETE FROM undo_history WHERE rowid IN (
+         SELECT rowid FROM undo_history WHERE month = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?
+       )`,
+      [month, SCHEDULE_HISTORY_LIMIT]
+    );
   }
 
   // 只读取本次操作涉及的日期，只保留变化的记录。历史与排班在同一事务中提交。
@@ -1324,42 +1398,37 @@ export class SQLiteAppService {
       const before = snapshot()
       const result = edit()
       const after = snapshot()
-      const removed = changes(before, after)
-      const added = changes(after, before)
-      if (removed.length || added.length) {
-        this.run('DELETE FROM undo_history WHERE month = ?', [month])
-        this.run(
-          'INSERT INTO undo_history(id, month, operation_type, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-          [generateId(), month, label, JSON.stringify(removed), JSON.stringify(added), nowIso()]
-        )
-      }
+      this.recordScheduleChange(month, label, changes(before, after), changes(after, before));
       return result
     })
   }
 
-  private undoSchedule(month: string, id: string): void {
+  private applyScheduleHistory(month: string, id: string, direction: ScheduleHistoryDirection): void {
     this.mutate(() => {
-      const entry = this.get<{ before_json: string; after_json: string }>(
-        'SELECT before_json, after_json FROM undo_history WHERE month = ? AND id = ?', [month, id]
-      )
-      if (!entry) throw new Error('撤销记录已更新，请刷新后重试')
-      const before: Schedule[] = JSON.parse(entry.before_json)
-      const after: Schedule[] = JSON.parse(entry.after_json)
-      for (const row of after) {
+      const undo = direction === 'undo';
+      const entry = this.getScheduleHistoryHead(month, direction);
+      if (!entry || entry.id !== id) {
+        throw new Error(`${undo ? '撤销' : '重做'}记录已更新，请刷新后重试`);
+      }
+      const remove = undo ? entry.after : entry.before;
+      const restore = undo ? entry.before : entry.after;
+      for (const row of remove) {
         if (row.month !== month || JSON.stringify(this.getScheduleById(row.id)) !== JSON.stringify(row)) {
-          throw new Error('排班已变化，请刷新后重试')
+          throw new Error('排班已变化，请刷新后重试');
         }
-        this.run('DELETE FROM schedules WHERE id = ?', [row.id])
+        this.run('DELETE FROM schedules WHERE id = ?', [row.id]);
       }
-      for (const row of before) {
+      // 先核对整个快照与现有排班的冲突，再原样恢复旧数据中可能存在的同日多班。
+      for (const row of restore) {
         if (row.month !== month || row.date.slice(0, 7) !== month || this.getScheduleById(row.id)) {
-          throw new Error('原排班无法恢复，请刷新后重试')
+          throw new Error('原排班无法恢复，请刷新后重试');
         }
-        this.assertNoScheduleOnDate(row.personId, row.date)
-        this.insertSchedule(row)
+        this.assertNoScheduleOnDate(row.personId, row.date);
       }
-      this.run('DELETE FROM undo_history WHERE id = ?', [id])
-    })
+      for (const row of restore) this.insertSchedule(row);
+      // 切换方向时更换请求凭据，防止重做后重复提交旧撤销请求。
+      this.run('UPDATE undo_history SET undone = ?, id = ? WHERE id = ?', [boolToInt(undo), generateId(), id]);
+    });
   }
 
   // 配置恢复和直接写入仓库不属于排班页的可撤销操作。
@@ -1517,33 +1586,23 @@ export class SQLiteAppService {
     })
   }
 
-  clearMonthSchedules(month: string): number {
+  clearMonthSchedules(month: string, personId?: string): number {
     return this.mutate(() => {
-      const count = Number(
-        this.get<{ count: number }>('SELECT COUNT(*) AS count FROM schedules WHERE month = ?', [month])?.count || 0
-      )
-      this.run('DELETE FROM undo_history WHERE month = ?', [month])
-      if (count > 0) {
-        this.run('DELETE FROM schedules WHERE month = ?', [month])
+      const allPeople = personId === undefined;
+      const before = allPeople ? this.getSchedulesByMonth(month) : this.getSchedulesByPersonAndMonth(personId, month);
+      if (!before.length) return 0;
+      if (allPeople) {
+        this.run('DELETE FROM schedules WHERE month = ?', [month]);
+      } else {
+        this.run('DELETE FROM schedules WHERE person_id = ? AND month = ?', [personId, month]);
       }
-      return count
-    })
+      this.recordScheduleChange(month, allPeople ? CLEAR_MONTH : CLEAR_PERSON_MONTH, before, []);
+      return before.length;
+    });
   }
 
   clearPersonMonthSchedules(personId: string, month: string): number {
-    return this.mutate(() => {
-      const count = Number(
-        this.get<{ count: number }>(
-          'SELECT COUNT(*) AS count FROM schedules WHERE person_id = ? AND month = ?',
-          [personId, month]
-        )?.count || 0
-      )
-      this.run('DELETE FROM undo_history WHERE month = ?', [month])
-      if (count > 0) {
-        this.run('DELETE FROM schedules WHERE person_id = ? AND month = ?', [personId, month])
-      }
-      return count
-    })
+    return this.clearMonthSchedules(month, personId);
   }
 
   appendScheduleToCell(params: { personId: string; shiftId: string; date: string; month: string }): Schedule {
@@ -1634,6 +1693,12 @@ export class SQLiteAppService {
         targetShiftId
       )
       const insertIndex = targetIndex >= 0 ? Math.min(targetIndex, targetCellSchedules.length) : targetCellSchedules.length
+      if (sourceDate === targetDate && sourceShiftId === targetShiftId) {
+        const original = getSchedulesForCell(sourceDateSchedules, sourceDate, sourceShiftId);
+        if (original[insertIndex]?.id === sourceSchedule.id) {
+          return { movedSchedule: sourceSchedule, updatedSchedules: [], deletedIds: [] };
+        }
+      }
       const movedSchedule: Schedule = {
         ...sourceSchedule,
         shiftId: targetShiftId,

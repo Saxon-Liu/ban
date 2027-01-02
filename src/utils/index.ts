@@ -10,6 +10,7 @@ export {
   getCurrentDateTime,
   formatDate,
   sortByOrder,
+  sortCellSchedules,
   deepClone,
   debounce,
   throttle,

@@ -4,6 +4,7 @@
  */
 
 import dayjs from 'dayjs'
+import type { Schedule } from '../types';
 
 /**
  * 生成唯一ID
@@ -77,7 +78,7 @@ export function getDateString(date: Date | string = new Date()): string {
  */
 export function sortByOrder<T extends { order?: number; createdAt?: Date | string }>(
   items: T[],
-  options: { fallbackOrder?: number } = {}
+  options: { fallbackOrder?: number; tieBreaker?: (a: T, b: T) => number } = {}
 ): T[] {
   const { fallbackOrder = 0 } = options
 
@@ -93,8 +94,19 @@ export function sortByOrder<T extends { order?: number; createdAt?: Date | strin
     const ao = typeof a.order === 'number' ? a.order : fallbackOrder
     const bo = typeof b.order === 'number' ? b.order : fallbackOrder
     if (ao !== bo) return ao - bo
-    return getTimestamp(a.createdAt) - getTimestamp(b.createdAt)
+    const timeDiff = getTimestamp(a.createdAt) - getTimestamp(b.createdAt);
+    return timeDiff || options.tieBreaker?.(a, b) || 0;
   })
+}
+
+// 旧备份中同格排班可能具有相同的序号和创建时间。撤销重新插入后仍按原 ID 排序。
+export function sortCellSchedules(rows: Schedule[]): Schedule[] {
+  return sortByOrder(rows, {
+    tieBreaker: (a, b) => {
+      if (a.id === b.id) return 0;
+      return a.id < b.id ? -1 : 1;
+    },
+  });
 }
 
 /**
