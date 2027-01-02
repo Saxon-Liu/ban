@@ -1,10 +1,12 @@
 <template>
-  <div class="person-calendar-view">
+  <div v-show="!loadError" class="person-calendar-view">
     <el-scrollbar class="content-scrollbar" v-loading="loading">
       <div class="content" ref="calendarWrapperRef">
         <draggable
           :model-value="selectedPeople"
           @update:model-value="handleDragUpdate"
+          @start="draggingCard = true"
+          @end="draggingCard = false"
           tag="div"
           :class="['calendar-flex', layoutClass]"
           item-key="id"
@@ -284,7 +286,7 @@
                 class="color-dot"
                 :style="{ backgroundColor: getShiftColor(shift.id) }"
               />
-              <span class="quick-select__name">{{ shift.name }}</span>
+              <span class="quick-select__name">{{ getShiftName(shift.id) }}</span>
               <el-tag
                 v-if="shift.isRest"
                 size="small"
@@ -317,6 +319,7 @@ import dayjs from "dayjs";
 import type { ExtraRestConfig, Person, Schedule } from "@/types";
 import { repositories } from "@/repositories";
 import { useScheduleViewData } from "@/composables/useScheduleViewData";
+import { showScheduleSuccess } from '@/utils/scheduleMessage';
 import {
   buildPersonStatistics,
   evaluateScheduleRules,
@@ -344,7 +347,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "update:current-month", value: string): void;
-  (e: "schedules-changed"): void;
+  (e: 'schedules-changed', month: string): void;
 }>();
 
 const SELECTED_PERSON_IDS_KEY = "person_calendar_selected_ids";
@@ -371,18 +374,20 @@ const currentMonth = toRef(props, "currentMonth");
 const {
   activePeople,
   activeShifts,
+  getShiftName,
   isPersonArchived,
   isScheduleEditable,
   loading,
+  loadError,
   mergeSchedules,
   people,
+  personMap,
   removeSchedulesByIds,
   schedules,
   shiftMap,
   shifts,
 } = useScheduleViewData();
 
-watch(schedules, () => emit("schedules-changed"));
 const extraRestConfigs = ref<Map<string, ExtraRestConfig>>(new Map());
 const holidayDateMap = ref<Map<string, EffectiveHolidayEntry>>(new Map());
 const selectedPersonIds = ref<string[]>(getInitialSelectedPersonIds());
@@ -391,6 +396,8 @@ const switchPersonSelections = reactive<Record<string, string>>({});
 const calendarWrapperRef = ref<HTMLElement | null>(null);
 const wrapperWidth = ref(0);
 const personClearingMap = reactive<Record<string, boolean>>({});
+const pendingEdits = ref(0);
+const draggingCard = ref(false);
 
 const TWO_COL_THRESHOLD = 1800;
 let resizeObserver: ResizeObserver | null = null;
@@ -481,7 +488,7 @@ const selectedPeople = computed(() =>
 
 const personNameDuplicateMap = computed(() => {
   const counts = new Map<string, number>();
-  people.value.forEach((person) => {
+  activePeople.value.forEach((person) => {
     const key = person.name.trim();
     counts.set(key, (counts.get(key) || 0) + 1);
   });
@@ -492,6 +499,12 @@ const getPersonDisplayName = (person: Pick<Person, "id" | "name">) => {
   const duplicateCount = personNameDuplicateMap.value.get(person.name.trim()) || 0;
   if (duplicateCount <= 1) return person.name;
   return `${person.name} (${getIdDisplaySuffix(person.id)})`;
+};
+
+const getPersonName = (id: string) => {
+  const person = personMap.value.get(id);
+  if (person?.archivedAt) return `${person.name}（已删除）`;
+  return person ? getPersonDisplayName(person) : '未知人员';
 };
 
 const availablePeople = computed(() =>
@@ -530,7 +543,7 @@ const remainingRestDayMap = computed(() => {
   if (!currentMonth.value) return new Map<string, number>();
   const restShiftId = getRestShiftId(shifts.value);
   const map = new Map<string, number>();
-  for (const person of people.value) {
+  for (const person of activePeople.value) {
     const stats = buildPersonStatistics({
       person,
       month: currentMonth.value,
@@ -553,70 +566,49 @@ const handleDragUpdate = (newPeople: Person[]) => {
   selectedPersonIds.value = newPeople.map((p) => p.id);
 };
 
-const loadBaseData = async () => {
-  const [peopleData, shiftData, extraRestConfigData] = await Promise.all([
-    repositories.people.getAll(),
-    repositories.shifts.getAllIncludingArchived(),
-    repositories.extraRestConfigs.getAll(),
-  ]);
-
-  people.value = sortByOrder(peopleData, { fallbackOrder: 999 });
-  shifts.value = sortByOrder(shiftData, { fallbackOrder: 999 });
-  extraRestConfigs.value = new Map(
-    extraRestConfigData.map((config) => [`${config.year}-${config.month}`, config])
-  );
-
-  selectedPersonIds.value = selectedPersonIds.value
-    .filter((id) => peopleData.some((p) => p.id === id))
-    .slice(0, 4);
-};
-
-const loadSchedules = async () => {
-  if (!currentMonth.value) return;
-  
-  const targetMonths = [
-    getPreviousMonth(currentMonth.value),
-    currentMonth.value,
-    getNextMonth(currentMonth.value),
-  ];
-
-  const results = await Promise.all(
-    targetMonths.map((month) => repositories.schedules.getByMonth(month))
-  );
-
-  schedules.value = results.flat();
-};
-
-const loadHolidayData = async () => {
-  if (!currentMonth.value) return;
+const loadHolidayData = async (targetMonths: string[]) => {
   await holidayService.ensureBuiltinHolidays();
-
-  const targetMonths = [
-    getPreviousMonth(currentMonth.value),
-    currentMonth.value,
-    getNextMonth(currentMonth.value),
-  ];
   const results = await Promise.all(
     targetMonths.map((month) =>
       holidayService.getEffectiveMonthDateMap("CN", month)
     )
   );
-  holidayDateMap.value = new Map(
+  return new Map(
     results.flatMap((monthMap) => Array.from(monthMap.entries()))
   );
 };
 
-const loadData = async () => {
+let loadDataRequestId = 0;
+const loadData = async (failureMessage = '排班数据加载失败') => {
+  const month = currentMonth.value;
+  if (!month) return;
+  const requestId = ++loadDataRequestId;
+  const targetMonths = [getPreviousMonth(month), month, getNextMonth(month)];
   loading.value = true;
   try {
-    await loadBaseData();
-    await loadSchedules();
-    await loadHolidayData();
+    const [rows, holidays, peopleData, shiftData, extraRestConfigData] = await Promise.all([
+      Promise.all(targetMonths.map(value => repositories.schedules.getByMonth(value))),
+      loadHolidayData(targetMonths),
+      repositories.people.getAllIncludingArchived(),
+      repositories.shifts.getAllIncludingArchived(),
+      repositories.extraRestConfigs.getAll(),
+    ]);
+    if (requestId !== loadDataRequestId || month !== currentMonth.value) return;
+    people.value = sortByOrder(peopleData, { fallbackOrder: 999 });
+    shifts.value = sortByOrder(shiftData, { fallbackOrder: 999 });
+    extraRestConfigs.value = new Map(
+      extraRestConfigData.map(config => [`${config.year}-${config.month}`, config])
+    );
+    selectedPersonIds.value = selectedPersonIds.value.filter(id => personMap.value.has(id) && !isPersonArchived(id)).slice(0, 4);
+    schedules.value = rows.flat();
+    holidayDateMap.value = holidays;
+    loadError.value = '';
   } catch (error) {
-    console.error("加载人员或班次失败", error);
-    ElMessage.error("加载失败，请稍后再试");
+    if (requestId !== loadDataRequestId || month !== currentMonth.value) return;
+    console.error('加载人员日历失败', error);
+    loadError.value = failureMessage;
   } finally {
-    loading.value = false;
+    if (requestId === loadDataRequestId) loading.value = false;
   }
 };
 
@@ -628,9 +620,6 @@ const setMonth = async (month: string) => {
 const getSchedules = (personId: string, date: string) => {
   return scheduleMap.value.get(personId + '-' + date) || [];
 };
-
-const getShiftName = (shiftId: string) =>
-  shiftMap.value.get(shiftId)?.name || "未知班次";
 
 const getShiftColor = (shiftId: string) =>
   shiftMap.value.get(shiftId)?.color || "#409EFF";
@@ -670,6 +659,7 @@ const assignShiftToPerson = async (
   shiftId: string,
   date: string
 ) => {
+  pendingEdits.value++;
   try {
     const existingSchedules = getSchedules(personId, date);
     if (existingSchedules.length > 0) {
@@ -700,16 +690,20 @@ const assignShiftToPerson = async (
     if (result.schedule) {
       mergeSchedules(result.schedule);
       await setMonth(result.schedule.month);
+      emit('schedules-changed', result.schedule.month);
     }
-    ElMessage.success("排班成功");
+    showScheduleSuccess('排班成功');
   } catch (error: any) {
     if (error === "cancel") return;
     console.error("排班失败", error);
     ElMessage.error(error instanceof Error ? error.message : "排班失败，请稍后再试");
+  } finally {
+    pendingEdits.value--;
   }
 };
 
 const removeSchedule = async (personId: string, date: string, shiftId: string) => {
+  pendingEdits.value++;
   try {
     const removed = await scheduleService.removeScheduleByIdentity(
       personId,
@@ -719,11 +713,14 @@ const removeSchedule = async (personId: string, date: string, shiftId: string) =
     if (removed) {
       removeSchedulesByIds([removed.id]);
       await setMonth(removed.month);
+      emit('schedules-changed', removed.month);
     }
-    ElMessage.success("已删除排班");
+    showScheduleSuccess('已删除排班');
   } catch (error) {
     console.error("删除排班失败", error);
     ElMessage.error("删除排班失败，请稍后再试");
+  } finally {
+    pendingEdits.value--;
   }
 };
 
@@ -796,10 +793,17 @@ const handleReplacePersonSelect = (targetId: string, newId: string) => {
 const isPersonClearing = (personId: string) => personClearingMap[personId] === true;
 
 const handleClearPersonSchedules = async (person: Person) => {
-  if (personClearingMap[person.id]) return;
+  if (personClearingMap[person.id] || loading.value || pendingEdits.value) return;
   const month = currentMonth.value;
   if (!month) {
     ElMessage.warning("请选择要清空的月份");
+    return;
+  }
+
+  const count = currentMonthSchedules.value.filter(row => row.personId === person.id).length;
+  const name = getPersonDisplayName(person);
+  if (!count) {
+    ElMessage.info(`${name} 在当前月份暂无排班`);
     return;
   }
 
@@ -808,7 +812,7 @@ const handleClearPersonSchedules = async (person: Person) => {
   let clearedCount = 0;
   try {
     await ElMessageBox.confirm(
-      `确认 <strong style="color: var(--el-color-danger);">清空 ${person.name} 在 ${month} 的所有排班</strong>？<br/>此操作 <strong style="color: var(--el-color-danger);">不可恢复</strong>！`,
+      `确认清空 ${name} 在 ${monthLabel.value} 的 ${count} 条排班？清空后可以撤销。`,
       "清空个人排班",
       {
         confirmButtonText: "确认清空",
@@ -816,7 +820,6 @@ const handleClearPersonSchedules = async (person: Person) => {
         type: "warning",
         confirmButtonClass: "el-button--danger",
         cancelButtonClass: "el-button--primary",
-        dangerouslyUseHTMLString: true,
         beforeClose: async (action, instance, done) => {
           if (action !== "confirm") {
             done();
@@ -827,7 +830,6 @@ const handleClearPersonSchedules = async (person: Person) => {
           instance.confirmButtonLoading = true;
           instance.confirmButtonText = "清空中...";
           try {
-            // 即使最后一条排班已删除，确认清空也要使该月的撤销记录失效。
             clearedCount = await scheduleService.clearPersonMonthSchedules(person.id, month);
           } catch (error) {
             clearError = error;
@@ -850,8 +852,7 @@ const handleClearPersonSchedules = async (person: Person) => {
     }
 
     if (clearedCount === 0) {
-      emit("schedules-changed");
-      ElMessage.info(`${person.name} 在当前月份暂无排班`);
+      ElMessage.info(`${name} 在当前月份暂无排班`);
       return;
     }
 
@@ -859,7 +860,8 @@ const handleClearPersonSchedules = async (person: Person) => {
       (schedule) => schedule.personId !== person.id || schedule.month !== month
     );
 
-    ElMessage.success(`已清空 ${person.name} 在当前月的排班`);
+    emit('schedules-changed', month);
+    showScheduleSuccess(`已清空 ${name} 的 ${clearedCount} 条排班，可撤销`);
   } catch (error) {
     console.error("清空个人排班失败", error);
     ElMessage.error("清空个人排班失败，请稍后重试");
@@ -902,15 +904,7 @@ onMounted(() => {
   });
 });
 
-watch(
-  currentMonth,
-  async (newMonth) => {
-    if (newMonth) {
-      await loadSchedules();
-      await loadHolidayData();
-    }
-  }
-);
+watch(currentMonth, () => loadData());
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect?.();
@@ -938,6 +932,13 @@ defineExpose({
   currentMonth,
   setMonth,
   loadData,
+  loadError,
+  getPersonName,
+  getShiftName,
+  selectedPersonIds,
+  scheduleCount: computed(() => currentMonthSchedules.value.length),
+  busy: computed(() => loading.value || draggingCard.value || pendingEdits.value > 0 || Object.values(personClearingMap).some(Boolean)),
+  dialogOpen: computed(() => quickSelect.visible),
 });
 </script>
 

@@ -958,12 +958,12 @@ const handleFileChange = async (event: Event) => {
 
     await ElMessageBox.confirm(
       replaceAllBeforeImport.value
-        ? "将先清空当前全部数据，再导入配置。该操作不可撤销，是否继续？"
+        ? '将先清空当前全部数据和所有月份的排班撤销、重做记录，再导入配置。该操作不可撤销，是否继续？'
         : `将按 ID 合并导入配置${
             importArchivedPeople.value
               ? "，并包含本次文件中的已删除人员"
               : "，本次文件中的已删除人员及其排班将被跳过，不影响本地已存在的历史删除数据"
-          }。是否继续？`,
+          }。导入后将清除所有月份的排班撤销、重做记录。是否继续？`,
       "确认导入",
       {
         confirmButtonText: "确定",

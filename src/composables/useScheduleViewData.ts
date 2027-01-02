@@ -1,11 +1,13 @@
 import { computed, ref } from 'vue'
 import type { Person, Schedule, Shift } from '@/types'
+import { getIdDisplaySuffix } from '@/utils/common';
 
 export function useScheduleViewData() {
   const people = ref<Person[]>([])
   const shifts = ref<Shift[]>([])
   const schedules = ref<Schedule[]>([])
   const loading = ref(false)
+  const loadError = ref('');
 
   const activePeople = computed(() =>
     people.value.filter((person) => !person.archivedAt)
@@ -26,6 +28,22 @@ export function useScheduleViewData() {
   const activeShifts = computed(() =>
     shifts.value.filter((shift) => !shift.archivedAt)
   )
+
+  const shiftNameCounts = computed(() => {
+    const counts = new Map<string, number>();
+    for (const shift of activeShifts.value) {
+      const name = shift.name.trim();
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return counts;
+  });
+
+  const getShiftName = (shiftId: string) => {
+    const shift = shiftMap.value.get(shiftId);
+    if (!shift) return '未知班次';
+    if ((shiftNameCounts.value.get(shift.name.trim()) ?? 0) <= 1) return shift.name;
+    return `${shift.name} (${getIdDisplaySuffix(shift.id)})`;
+  };
 
   const visibleShifts = computed(() => {
     const usedShiftIds = new Set(schedules.value.map((schedule) => schedule.shiftId))
@@ -79,10 +97,12 @@ export function useScheduleViewData() {
   return {
     activePeople,
     activeShifts,
+    getShiftName,
     isPersonArchived,
     isScheduleEditable,
     isShiftArchived,
     loading,
+    loadError,
     mergeSchedules,
     people,
     personMap,

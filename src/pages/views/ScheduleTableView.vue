@@ -1,5 +1,5 @@
 <template>
-  <div ref="scheduleTableViewRef" class="schedule-table-view">
+  <div v-show="!loadError" ref="scheduleTableViewRef" class="schedule-table-view">
     <div class="schedule-container" v-loading="loading">
       <!-- 左侧人员列表 -->
       <div class="people-sidebar">
@@ -117,7 +117,7 @@
           <el-table-column
             v-for="shift in visibleShifts"
             :key="shift.id"
-            :label="getShiftDisplayName(shift.id)"
+            :label="getShiftName(shift.id)"
             min-width="150"
           >
             <template #default="{ row }">
@@ -420,6 +420,7 @@ import type {
 } from "@/types";
 import { repositories } from "@/repositories";
 import { useScheduleViewData } from "@/composables/useScheduleViewData";
+import { showScheduleSuccess } from '@/utils/scheduleMessage';
 import {
   buildPersonStatistics,
   evaluateScheduleRules,
@@ -434,7 +435,7 @@ import {
   getMonthDates,
   formatDate,
   getIdDisplaySuffix,
-  sortByOrder,
+  sortCellSchedules,
 } from "@/utils";
 
 const props = withDefaults(
@@ -448,16 +449,18 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "update:current-month", value: string): void;
-  (e: "schedules-changed"): void;
+  (e: 'schedules-changed', month: string): void;
 }>();
 
 // 响应式数据
 const currentMonth = toRef(props, "currentMonth");
 const {
   activePeople,
+  getShiftName,
   isScheduleEditable,
   isShiftArchived,
   loading,
+  loadError,
   mergeSchedules,
   people,
   personMap,
@@ -470,7 +473,6 @@ const {
   visibleShifts,
 } = useScheduleViewData();
 
-watch(schedules, () => emit("schedules-changed"));
 const showScheduleDetail = ref(false);
 const showScheduleAudit = ref(false);
 const selectedDate = ref("");
@@ -817,7 +819,7 @@ const buildScheduleCellMap = (sourceSchedules: Schedule[]) => {
   }
 
   for (const [key, bucket] of map) {
-    map.set(key, sortByOrder(bucket));
+    map.set(key, sortCellSchedules(bucket));
   }
 
   return map;
@@ -903,7 +905,7 @@ watch(
     for (const key of affectedKeys) {
       const bucket = nextMap.get(key);
       if (bucket) {
-        nextMap.set(key, sortByOrder(bucket));
+        nextMap.set(key, sortCellSchedules(bucket));
       }
     }
 
@@ -922,25 +924,6 @@ const schedulePersonIdsByCell = computed(() => {
   }
   return map;
 });
-
-const shiftNameDuplicateMap = computed(() => {
-  const counts = new Map<string, number>();
-  shifts.value
-    .filter((shift) => !shift.archivedAt)
-    .forEach((shift) => {
-    const key = shift.name.trim();
-    counts.set(key, (counts.get(key) || 0) + 1);
-    });
-  return counts;
-});
-
-const getShiftDisplayName = (shiftId: string) => {
-  const shift = shiftMap.value.get(shiftId);
-  if (!shift) return "未知班次";
-  const duplicateCount = shiftNameDuplicateMap.value.get(shift.name.trim()) || 0;
-  if (duplicateCount <= 1) return shift.name;
-  return `${shift.name} (${getIdDisplaySuffix(shift.id)})`;
-};
 
 const getScheduleRemovingKey = (
   personId: string,
@@ -961,7 +944,7 @@ const isScheduleRemoving = (
 /**
  * 加载数据
  */
-const loadData = async () => {
+const loadData = async (failureMessage = '排班数据加载失败') => {
   const monthValue = currentMonth.value;
   if (!monthValue) {
     loadDataRequestId += 1;
@@ -996,10 +979,11 @@ const loadData = async () => {
     schedules.value = schedulesData;
     holidayDateMap.value = holidayData;
     extraRestDaysForCurrentMonth.value = extraRestDays;
+    loadError.value = '';
   } catch (error) {
     if (requestId === loadDataRequestId && currentMonth.value === monthValue) {
       console.error("加载数据失败:", error);
-      ElMessage.error("加载数据失败");
+      loadError.value = failureMessage;
     }
   } finally {
     if (requestId === loadDataRequestId) {
@@ -1570,7 +1554,8 @@ const handleCellDrop = async (
       });
       replaceSchedules(result.updatedSchedules);
       mergeSchedules(result.movedSchedule);
-      ElMessage.success("已移动排班");
+      emit('schedules-changed', result.movedSchedule.month);
+      showScheduleSuccess('已移动排班');
       handleDragEnd();
       return;
     }
@@ -1633,6 +1618,7 @@ const handleCellDrop = async (
       removeSchedulesByIds(result.deletedIds);
       replaceSchedules(result.updatedSchedules);
       mergeSchedules(...result.createdSchedules);
+      emit('schedules-changed', date.slice(0, 7));
 
       const actionName = transferMode === "copy" ? "复制" : "移动";
       let msg = `${actionName}成功 ${result.createdCount} 人`;
@@ -1640,7 +1626,7 @@ const handleCellDrop = async (
         msg += `，因目标日期已有排班，跳过 ${result.conflictCount} 人`;
         ElMessage.warning(msg);
       } else {
-        ElMessage.success(msg);
+        showScheduleSuccess(msg);
       }
 
       handleDragEnd();
@@ -1710,7 +1696,8 @@ const handleCellDrop = async (
       mergeSchedules(created);
     }
 
-    ElMessage.success("排班成功");
+    emit('schedules-changed', date.slice(0, 7));
+    showScheduleSuccess('排班成功');
   } catch (error) {
     console.error("排班失败:", {
       error,
@@ -1765,7 +1752,8 @@ const handleTagReorder = async (
   if (!updatedSchedules) return;
 
   replaceSchedules(updatedSchedules);
-  ElMessage.success("已更新排序");
+  emit('schedules-changed', date.slice(0, 7));
+  showScheduleSuccess('已更新排序');
 };
 
 const handleCellHandleDragStart = (
@@ -1882,13 +1870,6 @@ const getPersonName = (personId: string) => {
 
 
 /**
- * 获取班次名称
- */
-const getShiftName = (shiftId: string) => {
-  return getShiftDisplayName(shiftId);
-};
-
-/**
  * 删除排班记录
  */
 const removeSchedule = async (
@@ -1909,7 +1890,8 @@ const removeSchedule = async (
     );
     if (removed) {
       removeSchedulesByIds([removed.id]);
-      ElMessage.success("删除排班成功");
+      emit('schedules-changed', removed.month);
+      showScheduleSuccess('删除排班成功');
     }
   } catch (error) {
     console.error("删除排班失败:", error);
@@ -1975,6 +1957,12 @@ defineExpose({
   currentMonth,
   setMonth,
   loadData,
+  loadError,
+  getPersonName,
+  getShiftName,
+  scheduleCount: computed(() => schedules.value.length),
+  busy: computed(() => loading.value || schedulingBusy.value || hasRemovingSchedule.value || dragState.value.active),
+  dialogOpen: computed(() => showScheduleDetail.value || showScheduleAudit.value),
 });
 </script>
 

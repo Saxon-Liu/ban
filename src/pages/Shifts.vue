@@ -268,19 +268,12 @@ const handleDelete = async (shift: Shift) => {
       },
     };
 
-    if (hasSchedules) {
-      await ElMessageBox.confirm(
-        `班次 "${shift.name}" 已有历史排班记录。删除后会保留历史排班，但不再出现在后续排班中。是否继续？`,
-        "确认删除",
-        confirmOptions
-      );
-    } else {
-      await ElMessageBox.confirm(
-        `确定要删除班次 "${shift.name}" 吗？删除后该班次将不再出现在后续排班中。`,
-        "确认删除",
-        confirmOptions
-      );
-    }
+    const historyNotice = hasSchedules ? '历史排班会保留。' : '';
+    await ElMessageBox.confirm(
+      `删除后，班次“${getShiftDisplayName(shift)}”将不再出现在后续排班中。${historyNotice}删除班次将清除所有月份的排班撤销、重做记录。是否继续？`,
+      '确认删除',
+      confirmOptions
+    );
 
     if (deleteError) {
       throw deleteError;

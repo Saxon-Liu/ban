@@ -198,7 +198,8 @@ const buildDeleteConfirmMessage = (
       <div style="display:flex;flex-direction:column;gap:10px;line-height:1.7;">
         <div>人员 <strong style="color:var(--el-color-primary);">"${safeName}"</strong> 已有 <strong style="color:var(--el-color-warning);">历史排班记录</strong>。</div>
         <div>删除后将 <strong style="color:var(--el-color-success);">保留历史排班</strong>，并 <strong style="color:var(--el-color-danger);">清理今天及未来排班</strong>。</div>
-        <div>后续新增 <strong style="color:var(--el-color-primary);">同名人员</strong> 将按 <strong style="color:var(--el-color-danger);">新人员</strong> 处理。是否继续？</div>
+        <div>后续新增 <strong style="color:var(--el-color-primary);">同名人员</strong> 将按 <strong style="color:var(--el-color-danger);">新人员</strong> 处理。</div>
+        <div>删除人员将清除所有月份的排班撤销、重做记录。是否继续？</div>
       </div>
     `;
   }
@@ -206,7 +207,8 @@ const buildDeleteConfirmMessage = (
   return `
     <div style="display:flex;flex-direction:column;gap:10px;line-height:1.7;">
       <div>确定要删除人员 <strong style="color:var(--el-color-primary);">"${safeName}"</strong> 吗？</div>
-      <div>删除后该人员将 <strong style="color:var(--el-color-danger);">不再出现在后续排班和人员列表中</strong></div>
+      <div>删除后该人员将 <strong style="color:var(--el-color-danger);">不再出现在后续排班和人员列表中</strong>。</div>
+      <div>删除人员将清除所有月份的排班撤销、重做记录。</div>
     </div>
   `;
 };
